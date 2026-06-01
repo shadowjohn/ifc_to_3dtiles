@@ -9,10 +9,11 @@ use ifc_to_3dtiles::{
     cad_metadata::{CadHierarchyDump, CadLevel, CadMaterial, CadModel, CadReference},
     fingerprint::{GeometryFingerprint, duplicate_candidate_score},
     geometry_preview::{
-        GeometryPreviewFeature, SemanticRulesConfig, build_geometry_diagnostic_report,
+        GeometryPreviewBuildOptions, GeometryPreviewFeature, PreviewLineWidthMode,
+        PreviewMaterialMode, SemanticRulesConfig, build_geometry_diagnostic_report,
         build_geometry_diagnostic_report_with_semantic_rules, build_geometry_preview_tileset_json,
-        build_geometry_transform_diff_report, build_minimal_geometry_preview,
-        build_minimal_geometry_preview_with_semantic_rules,
+        build_geometry_transform_diff_report, build_hybrid_geometry_preview_with_semantic_rules,
+        build_minimal_geometry_preview, build_minimal_geometry_preview_with_semantic_rules,
     },
     georef::{
         Aoi, Bounds2, BoundsSummary, SourceTransform, classify_source_scale, decide_source_status,
@@ -2385,7 +2386,7 @@ fn phase1n_preview_cleanup_skips_tiny_noise_and_keeps_debug_markers() {
     assert_eq!(output.report.debug_marker_count, 1);
     assert_eq!(output.report.degenerate_skipped_count, 1);
     assert!(output.report.debug_inflated_feature_count >= 1);
-    assert_eq!(output.mesh.triangle_count(), 24);
+    assert_eq!(output.mesh.triangle_count(), 60);
 }
 
 #[test]
@@ -2500,10 +2501,8 @@ fn phase2a_preview_report_counts_visual_categories_and_quality_settings() {
         Some(&1)
     );
     assert!(output.report.line_width_exaggeration >= 1.0);
-    assert_eq!(
-        output.report.surface_shading_mode,
-        "category_color_with_normals"
-    );
+    assert!(output.report.surface_shading_mode.contains("hybrid"));
+    assert!(output.report.surface_shading_mode.contains("category"));
     assert!(output.report.double_side_debug_available);
 }
 
@@ -2857,6 +2856,244 @@ fn phase2b_publish_viewer_has_semantic_legend_filter_and_suggested_default() {
     assert!(html.contains("strictCategory"));
     assert!(html.contains("suggested_unknown_ratio"));
     assert!(html.contains("strict_unknown_ratio"));
+}
+
+#[test]
+fn phase2c_high_confidence_surface_wkt_uses_real_geometry() {
+    let rules = SemanticRulesConfig::from_json_str(
+        r#"{
+          "version": 7,
+          "source": "phase2c_fixture_rules.json",
+          "rules": [
+            {
+              "id": "fixture.surface.strict",
+              "category": "slab",
+              "level": "strict",
+              "strict_keywords": ["FixtureSurface"],
+              "suggested_keywords": [],
+              "layer_regex": [],
+              "source_regex": [],
+              "geometry_types": ["POLYGON"],
+              "confidence": 0.95
+            }
+          ]
+        }"#,
+        "phase2c_fixture_rules.json",
+    )
+    .expect("rules");
+    let mut options = GeometryPreviewBuildOptions::default();
+    assert_eq!(options.line_width_mode, PreviewLineWidthMode::Wide);
+    assert_eq!(options.material_mode, PreviewMaterialMode::Category);
+    options.geometry_wkt_cache.insert(
+        ("s".to_string(), 10),
+        "POLYGON Z ((0 0 0, 4 0 0, 4 3 0, 0 3 0, 0 0 0))".to_string(),
+    );
+
+    let output = build_hybrid_geometry_preview_with_semantic_rules(
+        "*",
+        [0.0, 0.0, 0.0],
+        [121.42, 25.15, 0.0],
+        [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ],
+        &[GeometryPreviewFeature {
+            feature_id: 10,
+            source_id: "s".to_string(),
+            layer: "FixtureSurface".to_string(),
+            geometry_type: "POLYGON".to_string(),
+            bbox: [0.0, 0.0, 0.0, 4.0, 3.0, 0.0],
+        }],
+        &rules,
+        &options,
+    )
+    .expect("hybrid surface");
+
+    assert_eq!(output.report.real_geometry_feature_count, 1);
+    assert_eq!(output.report.proxy_feature_count, 0);
+    assert_eq!(
+        output
+            .report
+            .real_geometry_reason_counts
+            .get("high_confidence_surface_wkt"),
+        Some(&1)
+    );
+    assert_eq!(output.report.normal_fixed_count, 2);
+    assert_eq!(output.mesh.triangle_count(), 2);
+    assert!(
+        output
+            .mesh
+            .normals
+            .iter()
+            .all(|normal| normal.iter().all(|value| value.is_finite()))
+    );
+}
+
+#[test]
+fn phase2c_high_confidence_line_wkt_uses_thick_real_line() {
+    let mut options = GeometryPreviewBuildOptions::default();
+    options.geometry_wkt_cache.insert(
+        ("s".to_string(), 11),
+        "LINESTRING Z (0 0 0, 8 0 0)".to_string(),
+    );
+
+    let output = build_hybrid_geometry_preview_with_semantic_rules(
+        "*",
+        [0.0, 0.0, 0.0],
+        [121.42, 25.15, 0.0],
+        [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ],
+        &[GeometryPreviewFeature {
+            feature_id: 11,
+            source_id: "s".to_string(),
+            layer: "FixtureLine".to_string(),
+            geometry_type: "LINESTRING".to_string(),
+            bbox: [0.0, 0.0, 0.0, 8.0, 0.0, 0.0],
+        }],
+        &SemanticRulesConfig::from_json_str(r#"{"version":1,"rules":[]}"#, "phase2c_empty.json")
+            .expect("rules"),
+        &options,
+    )
+    .expect("hybrid line");
+
+    assert_eq!(output.report.real_geometry_feature_count, 1);
+    assert_eq!(output.report.proxy_feature_count, 0);
+    assert_eq!(output.report.linework_category_count, 1);
+    assert_eq!(
+        output
+            .report
+            .real_geometry_reason_counts
+            .get("high_confidence_linework_wkt"),
+        Some(&1)
+    );
+    assert!(output.mesh.triangle_count() >= 12);
+    assert!(output.report.line_width_exaggeration > 1.0);
+}
+
+#[test]
+fn phase2c_unknown_or_missing_wkt_falls_back_to_proxy() {
+    let output = build_hybrid_geometry_preview_with_semantic_rules(
+        "*",
+        [0.0, 0.0, 0.0],
+        [121.42, 25.15, 0.0],
+        [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ],
+        &[GeometryPreviewFeature {
+            feature_id: 12,
+            source_id: "s".to_string(),
+            layer: "UnknownFixture".to_string(),
+            geometry_type: "POLYGON".to_string(),
+            bbox: [0.0, 0.0, 0.0, 4.0, 3.0, 0.0],
+        }],
+        &SemanticRulesConfig::from_json_str(r#"{"version":1,"rules":[]}"#, "phase2c_empty.json")
+            .expect("rules"),
+        &GeometryPreviewBuildOptions::default(),
+    )
+    .expect("proxy fallback");
+
+    assert_eq!(output.report.real_geometry_feature_count, 0);
+    assert_eq!(output.report.proxy_feature_count, 1);
+    assert_eq!(
+        output.report.proxy_reason_counts.get("missing_wkt"),
+        Some(&1)
+    );
+    assert_eq!(output.mesh.triangle_count(), 12);
+}
+
+#[test]
+fn phase2c_report_serializes_fidelity_fields_and_semantic_disclaimer() {
+    let output = build_minimal_geometry_preview(
+        "*",
+        [0.0, 0.0, 0.0],
+        [121.42, 25.15, 0.0],
+        [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ],
+        &[GeometryPreviewFeature {
+            feature_id: 13,
+            source_id: "s".to_string(),
+            layer: "0".to_string(),
+            geometry_type: "POLYGON".to_string(),
+            bbox: [0.0, 0.0, 0.0, 1.0, 1.0, 0.0],
+        }],
+    )
+    .expect("report");
+    let json = serde_json::to_string(&output.report).expect("json");
+
+    assert!(json.contains("\"proxyFeatureCount\""));
+    assert!(json.contains("\"realGeometryFeatureCount\""));
+    assert!(json.contains("\"proxyReasonCounts\""));
+    assert!(json.contains("\"realGeometryReasonCounts\""));
+    assert!(json.contains("\"normalFixedCount\""));
+    assert!(json.contains("\"materialCategoryCounts\""));
+    assert!(json.contains("\"semanticClassificationNote\""));
+    assert!(json.contains("default rules suggested classification"));
+}
+
+#[test]
+fn phase2c_preview_glb_omits_batchid_for_standalone_cesium_model() {
+    let output = build_minimal_geometry_preview(
+        "*",
+        [0.0, 0.0, 0.0],
+        [121.42, 25.15, 0.0],
+        [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ],
+        &[GeometryPreviewFeature {
+            feature_id: 14,
+            source_id: "s".to_string(),
+            layer: "0".to_string(),
+            geometry_type: "POLYGON".to_string(),
+            bbox: [0.0, 0.0, 0.0, 1.0, 1.0, 0.0],
+        }],
+    )
+    .expect("preview glb");
+    let json_len = u32::from_le_bytes(output.glb[12..16].try_into().expect("json len")) as usize;
+    let json_text = std::str::from_utf8(&output.glb[20..20 + json_len]).expect("json text");
+
+    assert!(!json_text.contains("_BATCHID"));
+}
+
+#[test]
+fn phase2c_viewer_has_fidelity_controls_and_report_entry() {
+    let html = render_publish_viewer_html();
+
+    assert!(html.contains("geometry_fidelity_report.json"));
+    assert!(html.contains("lineWidthModeSelect"));
+    assert!(html.contains("materialModeSelect"));
+    assert!(html.contains("loadGeometryFidelityReport"));
+    assert!(html.contains("loadGeometryPreviewTilesetFallback"));
+    assert!(html.contains("geometryPreviewAssetPath"));
+    assert!(html.contains("geometry_preview/${path}"));
+    assert!(html.contains("proxyFeatureCount"));
+    assert!(html.contains("realGeometryFeatureCount"));
+    assert!(html.contains("semanticClassificationNote"));
+}
+
+#[test]
+fn phase2c_viewer_uses_static_server_friendly_runtime_json_urls() {
+    let html = render_publish_viewer_html();
+
+    assert!(!html.contains("?t=${Date.now()}"));
+    assert!(html.contains("Cesium.Resource.fetchJson({ url })"));
+    assert!(html.contains("Cesium.Resource.fetchJson({ url: DATA_FILES.spatialPick })"));
+}
+
+#[test]
+fn publish_viewer_uses_compact_qa_workstation_layout() {
+    let html = render_publish_viewer_html();
+
+    assert!(html.contains("toolbar-scroll"));
+    assert!(html.contains("data-panel-toggle=\"sourceListPanel\""));
+    assert!(html.contains("data-panel-toggle=\"detailPanel\""));
+    assert!(html.contains("data-panel-toggle=\"pickDebugPanel\""));
+    assert!(html.contains("data-panel-toggle=\"status\""));
+    assert!(html.contains("detailPanelBody"));
+    assert!(html.contains("panel-collapsed"));
+    assert!(html.contains("setDetailPanel"));
+    assert!(html.contains("togglePanelCollapsed"));
+    assert!(html.contains("collapse panel"));
 }
 
 #[test]

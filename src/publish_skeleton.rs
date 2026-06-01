@@ -232,13 +232,21 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
   <link rel="stylesheet" href="./Cesium-1.141/Build/Cesium/Widgets/widgets.css">
   <style>
     html, body, #cesiumContainer { width:100%; height:100%; margin:0; overflow:hidden; background:#101418; color:#e8eef5; font-family:"Segoe UI", Arial, sans-serif; }
-    #toolbar { position:absolute; z-index:2; top:12px; left:12px; background:rgba(16,20,24,.92); border:1px solid #2b3642; border-radius:8px; padding:10px 12px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
-    #toolbar label { display:flex; gap:6px; align-items:center; white-space:nowrap; }
-    #visualPreviewPanel { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:6px 8px; border:1px solid #334150; border-radius:6px; background:rgba(24,34,43,.72); }
-    #status { position:absolute; z-index:2; right:12px; bottom:12px; max-width:520px; max-height:40vh; overflow:auto; background:rgba(16,20,24,.92); border:1px solid #2b3642; border-radius:8px; padding:10px 12px; white-space:pre-wrap; }
-    #detailPanel { position:absolute; z-index:2; top:12px; right:12px; width:min(390px, calc(100vw - 24px)); max-height:calc(100vh - 96px); overflow:auto; background:rgba(16,20,24,.94); border:1px solid #2b3642; border-radius:8px; padding:12px; box-shadow:0 16px 40px rgba(0,0,0,.38); }
-    #sourceListPanel { position:absolute; z-index:2; top:72px; left:12px; width:min(360px, calc(100vw - 24px)); max-height:calc(100vh - 150px); overflow:auto; background:rgba(16,20,24,.94); border:1px solid #2b3642; border-radius:8px; padding:12px; box-shadow:0 16px 40px rgba(0,0,0,.30); }
-    #pickDebugPanel { position:absolute; z-index:2; left:12px; bottom:12px; width:min(360px, calc(100vw - 24px)); max-height:32vh; overflow:auto; background:rgba(16,20,24,.94); border:1px solid #2b3642; border-radius:8px; padding:12px; box-shadow:0 16px 40px rgba(0,0,0,.30); }
+    #toolbar { position:absolute; z-index:2; top:10px; left:10px; right:10px; max-height:46px; overflow-x:auto; overflow-y:hidden; background:rgba(16,20,24,.90); border:1px solid #2b3642; border-radius:8px; padding:7px 10px; display:flex; gap:10px; align-items:center; flex-wrap:nowrap; scrollbar-width:thin; }
+    #toolbar label { display:flex; gap:6px; align-items:center; white-space:nowrap; flex:0 0 auto; }
+    #visualPreviewPanel { display:flex; gap:8px; align-items:center; flex-wrap:nowrap; flex:0 0 auto; padding:4px 7px; border:1px solid #334150; border-radius:6px; background:rgba(24,34,43,.72); }
+    #status { position:absolute; z-index:2; right:12px; bottom:12px; width:min(480px, calc(100vw - 24px)); max-height:22vh; overflow:auto; background:rgba(16,20,24,.90); border:1px solid #2b3642; border-radius:8px; padding:9px 42px 9px 12px; white-space:pre-wrap; box-shadow:0 16px 40px rgba(0,0,0,.24); }
+    #detailPanel { position:absolute; z-index:2; top:68px; right:12px; width:min(360px, calc(100vw - 24px)); max-height:calc(100vh - 108px); overflow:auto; background:rgba(16,20,24,.92); border:1px solid #2b3642; border-radius:8px; padding:10px; box-shadow:0 16px 40px rgba(0,0,0,.34); }
+    #sourceListPanel { position:absolute; z-index:2; top:68px; left:12px; width:min(330px, calc(100vw - 24px)); max-height:calc(100vh - 148px); overflow:auto; background:rgba(16,20,24,.92); border:1px solid #2b3642; border-radius:8px; padding:10px; box-shadow:0 16px 40px rgba(0,0,0,.28); }
+    #pickDebugPanel { position:absolute; z-index:2; left:12px; bottom:12px; width:min(330px, calc(100vw - 24px)); max-height:26vh; overflow:auto; background:rgba(16,20,24,.92); border:1px solid #2b3642; border-radius:8px; padding:10px; box-shadow:0 16px 40px rgba(0,0,0,.28); }
+    .panel-header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0 0 8px; min-height:22px; }
+    .panel-header h2 { margin:0 !important; line-height:1.2; }
+    .panel-toggle { flex:0 0 auto; min-width:28px; height:24px; border:1px solid #3c4a57; border-radius:6px; background:#17212a; color:#dbe8f4; cursor:pointer; line-height:1; }
+    .panel-toggle:hover { border-color:#6aa7ff; background:#1f2d38; }
+    .panel-collapsed { width:auto !important; max-width:230px !important; max-height:42px !important; overflow:hidden !important; padding:8px 10px !important; }
+    .panel-collapsed > :not(.panel-header) { display:none !important; }
+    #status.panel-collapsed { width:245px !important; max-height:38px !important; padding:8px 42px 8px 10px !important; overflow:hidden !important; white-space:nowrap; text-overflow:ellipsis; }
+    #statusToggle { position:absolute; z-index:3; right:20px; bottom:20px; }
     #sourceListPanel h2 { margin:0 0 8px; font-size:15px; }
     #pickDebugPanel h2 { margin:0 0 8px; font-size:15px; }
     #semanticLegend { display:grid; grid-template-columns:1fr 1fr; gap:5px 8px; margin:8px 0 10px; color:#b9c6d2; font-size:12px; }
@@ -288,7 +296,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
 <body>
   <div id="missingCesium">找不到同層 Cesium-1.141，請把 Cesium 放在 publish/Cesium-1.141 或改用正確相對路徑。</div>
   <div id="cesiumContainer"></div>
-  <div id="toolbar">
+  <div id="toolbar" class="toolbar-scroll">
     <label><input id="geometryPreviewToggle" type="checkbox" checked> minimal geometry preview</label>
     <div id="visualPreviewPanel">
       <label><input id="previewSurfacesToggle" type="checkbox" checked> surfaces</label>
@@ -297,6 +305,19 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
       <label><input id="previewQaBboxToggle" type="checkbox" checked> QA bbox</label>
       <label><input id="previewPickOverlayToggle" type="checkbox" checked> pick overlay</label>
       <label><input id="doubleSideDebugToggle" type="checkbox"> double-side debug</label>
+      <label>line width
+        <select id="lineWidthModeSelect">
+          <option value="wide" selected>wide</option>
+          <option value="thin">thin</option>
+        </select>
+      </label>
+      <label>material
+        <select id="materialModeSelect">
+          <option value="category" selected>category</option>
+          <option value="source">source</option>
+          <option value="plain">plain</option>
+        </select>
+      </label>
     </div>
     <label><input id="badGeometryOnlyToggle" type="checkbox"> bad geometry only</label>
     <label><input id="bboxMismatchToggle" type="checkbox"> bbox mismatch</label>
@@ -331,13 +352,15 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
     <label><input id="pickIndexModeToggle" type="checkbox" checked> grid pick</label>
     <button id="flyBtn" class="btn">Zoom</button>
   </div>
-  <aside id="detailPanel">
-    <h2>Spatial QA</h2>
-    <p class="muted">點 bbox / outlier marker 查看來源、狀態、scale、warnings、duplicate、top layers。</p>
-    <div id="runtimeDebug" class="mono muted">runtime geometry unloaded</div>
+  <aside id="detailPanel" class="panel-collapsed">
+    <div class="panel-header"><h2 id="detailPanelTitle">Spatial QA</h2><button class="panel-toggle" data-panel-toggle="detailPanel" title="collapse panel">＋</button></div>
+    <div id="detailPanelBody">
+      <p class="muted">點 bbox / outlier marker 查看來源、狀態、scale、warnings、duplicate、top layers。</p>
+      <div id="runtimeDebug" class="mono muted">runtime geometry unloaded</div>
+    </div>
   </aside>
-  <aside id="sourceListPanel">
-    <h2>Source QA</h2>
+  <aside id="sourceListPanel" class="panel-collapsed">
+    <div class="panel-header"><h2>Source QA</h2><button class="panel-toggle" data-panel-toggle="sourceListPanel" title="collapse panel">＋</button></div>
     <input id="qaSearch" type="search" placeholder="搜尋 source / status / layer">
     <div id="qaSummary" class="muted">loading</div>
     <h3>Geometry Preview</h3>
@@ -383,8 +406,8 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
     </div>
     <div id="sourceList"></div>
   </aside>
-  <aside id="pickDebugPanel">
-    <h2>Pick Debug</h2>
+  <aside id="pickDebugPanel" class="panel-collapsed">
+    <div class="panel-header"><h2>Pick Debug</h2><button class="panel-toggle" data-panel-toggle="pickDebugPanel" title="collapse panel">＋</button></div>
     <div id="visualLegend">
       <span class="legend-item"><i class="legend-swatch legend-qa-source"></i>QA source bbox</span>
       <span class="legend-item"><i class="legend-swatch legend-picked"></i>picked bbox</span>
@@ -397,7 +420,8 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
     <h3>Top Candidates</h3>
     <div id="candidatePreviewList" class="mono muted">none</div>
   </aside>
-  <pre id="status">sources_manifest.json / debug_overlays.json</pre>
+  <pre id="status" class="panel-collapsed">sources_manifest.json / debug_overlays.json</pre>
+  <button id="statusToggle" class="panel-toggle" data-panel-toggle="status" title="collapse panel">＋</button>
   <!--EMBEDDED_MANIFESTS-->
   <script>
     const DATA_FILES = {
@@ -408,6 +432,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
       spatialPick: "spatial_pick_index.json",
       sourceQaDecisions: "source_qa_decisions.json",
       geometryPreviewReport: "geometry_preview/geometry_publish_report.json",
+      geometryFidelityReport: "geometry_fidelity_report.json",
       geometryPreviewTileset: "geometry_preview/tileset.json",
       geometryPreviewGlb: "geometry_preview/raw.glb",
       geometryDiagnosticReport: "geometry_diagnostic_report.json"
@@ -431,6 +456,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
       runtimeMetadataFields: [],
       geometryPreviewModel: null,
       geometryPreviewReport: null,
+      geometryFidelityReport: null,
       geometryDiagnosticReport: null,
       geometryDiagnosticEntities: [],
       geometryPreviewLoaded: false,
@@ -467,6 +493,44 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
     };
     function status(text) {
       document.getElementById("status").textContent = text;
+    }
+    function syncPanelToggle(panelId) {
+      const panel = document.getElementById(panelId);
+      if (!panel) return;
+      const collapsed = panel.classList.contains("panel-collapsed");
+      document.querySelectorAll(`[data-panel-toggle="${panelId}"]`).forEach(button => {
+        button.textContent = collapsed ? "＋" : "－";
+        button.setAttribute("aria-expanded", String(!collapsed));
+      });
+    }
+    function togglePanelCollapsed(panelId) {
+      const panel = document.getElementById(panelId);
+      if (!panel) return;
+      panel.classList.toggle("panel-collapsed");
+      syncPanelToggle(panelId);
+    }
+    function expandPanel(panelId) {
+      const panel = document.getElementById(panelId);
+      if (!panel) return;
+      panel.classList.remove("panel-collapsed");
+      syncPanelToggle(panelId);
+    }
+    function setDetailPanel(html, expand = true) {
+      const body = document.getElementById("detailPanelBody");
+      if (!body) return;
+      body.innerHTML = html;
+      if (expand) expandPanel("detailPanel");
+    }
+    function setupCompactPanels() {
+      document.querySelectorAll("[data-panel-toggle]").forEach(button => {
+        const panelId = button.getAttribute("data-panel-toggle");
+        syncPanelToggle(panelId);
+        button.addEventListener("click", event => {
+          event.preventDefault();
+          event.stopPropagation();
+          togglePanelCollapsed(panelId);
+        });
+      });
     }
     function formatError(err) {
       if (!err) return "unknown error";
@@ -1108,7 +1172,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
       if (!pair) return;
       document.getElementById("duplicateCompareToggle").checked = true;
       refresh(window.viewer);
-      document.getElementById("detailPanel").innerHTML = `
+      setDetailPanel(`
         <h2>Duplicate Compare</h2>
         <p><b>score</b> ${(pair.score * 100).toFixed(1)}%</p>
         <p><b>retain</b> ${escapeHtml(pair.source_a_id === pair.retain_source_id ? pair.source_a_name : pair.source_b_name)}</p>
@@ -1120,14 +1184,14 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         </div>
         <p class="mono">entity ${formatNumber(pair.entity_count_a)} / ${formatNumber(pair.entity_count_b)}</p>
         <p class="mono">vertex ${formatNumber(pair.vertex_count_a)} / ${formatNumber(pair.vertex_count_b)}</p>
-      `;
+      `);
       if (window.viewer && state.entities.length) window.viewer.zoomTo(window.viewer.entities);
     }
     function showOutlierList() {
       const outliers = (state.spatialQa?.outliers || []).slice(0, 16);
       document.getElementById("outlierToggle").checked = true;
       refresh(window.viewer);
-      document.getElementById("detailPanel").innerHTML = `
+      setDetailPanel(`
         <h2>Outlier Markers</h2>
         <p class="muted">依 Phase 1E score 排序，點 FID 可定位。</p>
         ${outliers.map((outlier, index) => `
@@ -1136,20 +1200,19 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
             <span class="source-meta">${escapeHtml(outlier.reason)} · score ${formatNumber(outlier.score)}</span>
           </button>
         `).join("")}
-      `;
+      `);
     }
-    function showSourceDetail(sourceId, titleSuffix) {
+    function showSourceDetail(sourceId, titleSuffix, expand = true) {
       const source = state.sourceDetails.get(sourceId);
-      const panel = document.getElementById("detailPanel");
       state.activeSourceId = sourceId;
       if (!source) {
-        panel.innerHTML = `<h2>Spatial QA</h2><p class="muted">找不到 source detail：${escapeHtml(sourceId)}</p>`;
+        setDetailPanel(`<h2>Spatial QA</h2><p class="muted">找不到 source detail：${escapeHtml(sourceId)}</p>`, expand);
         return;
       }
       const decision = sourceDecisionState(sourceId);
       const duplicateItems = (source.duplicate_candidates || [])
         .map(candidate => `${candidate.original_file_name} ${(candidate.score * 100).toFixed(1)}%`);
-      panel.innerHTML = `
+      setDetailPanel(`
         <h2>${escapeHtml(source.original_file_name)} ${escapeHtml(titleSuffix || "")}</h2>
         <p><b>source</b> <span class="mono">${escapeHtml(source.source_id)}</span></p>
         <p><b>current status</b> ${escapeHtml(source.inspect_status)} / ${escapeHtml(source.approval_decision)}</p>
@@ -1176,11 +1239,10 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         <h3>BBox</h3>
         <p class="mono">raw: ${escapeHtml(JSON.stringify(source.raw_bbox || null))}</p>
         <p class="mono">P0.5/P99.5: ${escapeHtml(JSON.stringify(source.percentile_bbox || null))}</p>
-      `;
+      `, expand);
     }
     function showOutlierDetail(outlier) {
-      const panel = document.getElementById("detailPanel");
-      panel.innerHTML = `
+      setDetailPanel(`
         <h2>Outlier FID ${escapeHtml(outlier.fid)}</h2>
         <p><b>source</b> ${escapeHtml(outlier.original_file_name)} <span class="mono">${escapeHtml(outlier.source_id)}</span></p>
         <p><b>layer</b> ${escapeHtml(outlier.layer)}</p>
@@ -1191,17 +1253,17 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         <p><b>distance AOI</b> ${formatNumber(outlier.distance_from_aoi)} m</p>
         <p><b>distance source center</b> ${formatNumber(outlier.distance_from_source_center)} m</p>
         <p class="mono">bbox: ${escapeHtml(JSON.stringify(outlier.bbox))}</p>
-      `;
+      `);
     }
     function showAoiDetail() {
       const aoi = state.spatialQa?.aoi;
       if (!aoi) return;
-      document.getElementById("detailPanel").innerHTML = `
+      setDetailPanel(`
         <h2>AOI</h2>
         <p><b>EPSG</b> ${aoi.epsg}</p>
         <p class="mono">EPSG:3826 ${escapeHtml(JSON.stringify(aoi.epsg3826_bbox))}</p>
         <p class="mono">WGS84 ${escapeHtml(JSON.stringify(aoi.wgs84_bbox))}</p>
-      `;
+      `);
     }
     function createEmap5WmtsProvider() {
       const provider = new Cesium.UrlTemplateImageryProvider({
@@ -1287,7 +1349,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
       if (location.protocol === "file:") {
         throw new Error("runtime geometry 需要透過本機 HTTP server 載入，請使用 tools/run_phase1f_publish_viewer.ps1。");
       }
-      return Cesium.Resource.fetchJson({ url: `${url}?t=${Date.now()}` });
+      return Cesium.Resource.fetchJson({ url });
     }
     async function loadSpatialPickIndex() {
       if (location.protocol === "file:") {
@@ -1295,7 +1357,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         return null;
       }
       try {
-        const index = await Cesium.Resource.fetchJson({ url: `${DATA_FILES.spatialPick}?t=${Date.now()}` });
+        const index = await Cesium.Resource.fetchJson({ url: DATA_FILES.spatialPick });
         state.spatialPickIndex = index;
         state.spatialPickSources.clear();
         for (const source of (index.sources || [])) {
@@ -1349,6 +1411,18 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         .sort()
         .map(key => `${key}:${suggestedCounts[key]}`)
         .join("  ") || "-";
+      const fidelity = state.geometryFidelityReport || {};
+      const proxyFeatureCount = report.proxyFeatureCount ?? report.proxy_feature_count ?? fidelity.proxyFeatureCount ?? 0;
+      const realGeometryFeatureCount = report.realGeometryFeatureCount ?? report.real_geometry_feature_count ?? fidelity.realGeometryFeatureCount ?? 0;
+      const normalFixedCount = report.normalFixedCount ?? report.normal_fixed_count ?? fidelity.normalFixedCount ?? 0;
+      const skippedDegenerateCount = report.skippedDegenerateCount ?? report.skipped_degenerate_count ?? fidelity.skippedDegenerateCount ?? report.degenerate_skipped_count ?? 0;
+      const doubleSidedSurfaceCount = report.doubleSidedSurfaceCount ?? report.double_sided_surface_count ?? fidelity.doubleSidedSurfaceCount ?? 0;
+      const materialCounts = report.materialCategoryCounts || report.material_category_counts || fidelity.materialCategoryCounts || {};
+      const materialText = Object.keys(materialCounts)
+        .sort()
+        .map(key => `${key}:${materialCounts[key]}`)
+        .join("  ") || "-";
+      const semanticNote = report.semanticClassificationNote || report.semantic_classification_note || fidelity.semanticClassificationNote || "-";
       node.textContent = [
         `triangles: ${report.triangle_count ?? 0}`,
         `surfaces: ${report.surface_feature_count ?? 0}`,
@@ -1356,6 +1430,14 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         `skipped: ${report.skipped_tiny_feature_count ?? 0}`,
         `debug markers: ${report.debug_marker_count ?? 0}`,
         `debug inflated: ${report.debug_inflated_feature_count ?? 0}`,
+        `proxyFeatureCount: ${proxyFeatureCount}`,
+        `realGeometryFeatureCount: ${realGeometryFeatureCount}`,
+        `normalFixedCount: ${normalFixedCount}`,
+        `skippedDegenerateCount: ${skippedDegenerateCount}`,
+        `doubleSidedSurfaceCount: ${doubleSidedSurfaceCount}`,
+        `materialCategoryCounts: ${materialText}`,
+        `line width mode: ${document.getElementById("lineWidthModeSelect")?.value || "wide"}`,
+        `material mode: ${document.getElementById("materialModeSelect")?.value || "category"}`,
         `line width x${report.line_width_exaggeration ?? 1}`,
         `shading: ${report.surface_shading_mode || "-"}`,
         `strict_unknown_ratio: ${formatNumber(report.strict_unknown_ratio)}`,
@@ -1364,6 +1446,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         `suggested_semantic_coverage: ${formatNumber(report.suggested_semantic_coverage)}`,
         `semanticRulesSource: ${report.semanticRulesSource || report.semantic_rules_source || "-"}`,
         `semanticRulesVersion: ${report.semanticRulesVersion ?? report.semantic_rules_version ?? "-"}`,
+        `semanticClassificationNote: ${semanticNote}`,
         `strictCategory counts: ${strictText}`,
         `suggestedCategory counts: ${suggestedText}`,
         `visual_category_counts: ${categoryText}`
@@ -1418,6 +1501,62 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         }
       }
       updateGeometryPreviewStats(state.geometryPreviewReport);
+    }
+    async function loadGeometryFidelityReport() {
+      if (state.geometryFidelityReport || location.protocol === "file:") return state.geometryFidelityReport;
+      try {
+        state.geometryFidelityReport = await fetchRuntimeJson(DATA_FILES.geometryFidelityReport);
+      } catch (err) {
+        status("geometry fidelity report 載入失敗；preview 仍可使用。\n" + formatError(err));
+      }
+      return state.geometryFidelityReport;
+    }
+    function selectedGeometryPreviewVariant() {
+      const materialMode = document.getElementById("materialModeSelect")?.value || "category";
+      const lineWidthMode = document.getElementById("lineWidthModeSelect")?.value || "wide";
+      const variants = state.geometryPreviewReport?.previewVariants || state.geometryPreviewReport?.preview_variants || [];
+      return variants.find(variant =>
+        (variant.materialMode || variant.material_mode) === materialMode
+        && (variant.lineWidthMode || variant.line_width_mode) === lineWidthMode
+      ) || null;
+    }
+    function geometryPreviewAssetPath(path, fallback) {
+      if (!path) return fallback;
+      if (/^(https?:)?\/\//.test(path) || path.startsWith("/") || path.startsWith("geometry_preview/")) return path;
+      return `geometry_preview/${path}`;
+    }
+    function selectedGeometryPreviewGlbPath() {
+      const variant = selectedGeometryPreviewVariant();
+      return geometryPreviewAssetPath(variant?.rawGlbPath || variant?.raw_glb_path, DATA_FILES.geometryPreviewGlb);
+    }
+    function selectedGeometryPreviewTilesetPath() {
+      const variant = selectedGeometryPreviewVariant();
+      return geometryPreviewAssetPath(variant?.tilesetPath || variant?.tileset_path, DATA_FILES.geometryPreviewTileset);
+    }
+    function unloadGeometryPreview(viewer) {
+      if (state.geometryPreviewModel && viewer) {
+        viewer.scene.primitives.remove(state.geometryPreviewModel);
+      }
+      state.geometryPreviewModel = null;
+      state.geometryPreviewLoaded = false;
+    }
+    async function reloadGeometryPreviewVariant(viewer) {
+      unloadGeometryPreview(viewer);
+      if (document.getElementById("geometryPreviewToggle")?.checked) {
+        await loadGeometryPreview(viewer);
+      } else {
+        updateGeometryPreviewStats(state.geometryPreviewReport);
+      }
+    }
+    async function loadGeometryPreviewTilesetFallback(viewer, modelError) {
+      const tilesetPath = selectedGeometryPreviewTilesetPath();
+      const tileset = Cesium.Cesium3DTileset.fromUrl
+        ? await Cesium.Cesium3DTileset.fromUrl(tilesetPath)
+        : new Cesium.Cesium3DTileset({ url: tilesetPath });
+      tileset.show = true;
+      viewer.scene.primitives.add(tileset);
+      status("geometry preview GLB standalone 載入失敗，已改用 tileset fallback。\n" + formatError(modelError));
+      return tileset;
     }
     function geometryDiagnosticEnabled() {
       if (!document.getElementById("previewQaBboxToggle")?.checked) return false;
@@ -1559,7 +1698,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         });
     }
     function showGeometryDiagnosticDetail(feature) {
-      document.getElementById("detailPanel").innerHTML = `
+      setDetailPanel(`
         <h2>Geometry Diagnostic</h2>
         <p><b>source</b> <span class="mono">${escapeHtml(feature.sourceId)}</span></p>
         <p><b>featureId</b> <span class="mono">${escapeHtml(feature.featureId)}</span></p>
@@ -1581,7 +1720,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         <p class="mono">pick bbox: ${escapeHtml(JSON.stringify(feature.pickBbox || null))}</p>
         <h3>Reasons</h3>
         <ul>${(feature.reasons || []).map(reason => `<li>${escapeHtml(reason)}</li>`).join("") || "<li>none</li>"}</ul>
-      `;
+      `);
     }
     async function loadGeometryPreview(viewer) {
       if (state.geometryPreviewLoaded || state.geometryPreviewLoading) {
@@ -1591,25 +1730,32 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
       state.geometryPreviewLoading = true;
       try {
         state.geometryPreviewReport = await fetchRuntimeJson(DATA_FILES.geometryPreviewReport);
+        await loadGeometryFidelityReport();
         updateGeometryPreviewStats(state.geometryPreviewReport);
         const modelMatrix = Cesium.Matrix4.fromArray(state.geometryPreviewReport.model_matrix);
-        const model = Cesium.Model.fromGltfAsync
-          ? await Cesium.Model.fromGltfAsync({
-              url: DATA_FILES.geometryPreviewGlb,
-              modelMatrix,
-              allowPicking: false,
-              color: Cesium.Color.WHITE,
-              colorBlendMode: Cesium.ColorBlendMode.MIX,
-              colorBlendAmount: 0.0
-            })
-          : Cesium.Model.fromGltf({
-              url: DATA_FILES.geometryPreviewGlb,
-              modelMatrix,
-              allowPicking: false
-            });
-        if (!Cesium.Model.fromGltfAsync && model.readyPromise) await model.readyPromise;
-        model.show = true;
-        viewer.scene.primitives.add(model);
+        const glbPath = selectedGeometryPreviewGlbPath();
+        let model;
+        try {
+          model = Cesium.Model.fromGltfAsync
+            ? await Cesium.Model.fromGltfAsync({
+                url: glbPath,
+                modelMatrix,
+                allowPicking: false,
+                color: Cesium.Color.WHITE,
+                colorBlendMode: Cesium.ColorBlendMode.MIX,
+                colorBlendAmount: 0.0
+              })
+            : Cesium.Model.fromGltf({
+                url: glbPath,
+                modelMatrix,
+                allowPicking: false
+              });
+          if (!Cesium.Model.fromGltfAsync && model.readyPromise) await model.readyPromise;
+          model.show = true;
+          viewer.scene.primitives.add(model);
+        } catch (modelError) {
+          model = await loadGeometryPreviewTilesetFallback(viewer, modelError);
+        }
         state.geometryPreviewModel = model;
         state.geometryPreviewLoaded = true;
         refresh(viewer);
@@ -1687,7 +1833,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
       state.pickMode = pickSource;
       window.currentRuntimeFeature = feature;
       highlightRuntimeGroup(feature.explode_group_key);
-      document.getElementById("detailPanel").innerHTML = `
+      setDetailPanel(`
         <h2>Runtime Feature</h2>
         <p><b>${escapeHtml(pickSourceLabel(pickSource))}</b></p>
         <p><b>source_id</b> <span class="mono">${escapeHtml(feature.source_id)}</span></p>
@@ -1700,7 +1846,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
           <button class="btn" onclick="highlightRuntimeGroup(window.currentRuntimeFeature.explode_group_key)">Highlight Group</button>
         </div>
         <div id="runtimeDebug" class="mono muted">${escapeHtml(runtimeDebugText())}</div>
-      `;
+      `);
       refresh(window.viewer);
     }
     function runtimeBoxEntity(feature) {
@@ -2105,7 +2251,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         rayHitDistance: feature.rayDistance ?? state.pickDebug.rayHitDistance,
         fallbackMethod: pickSource === "spatial_pick_index_ray" ? "ray_vs_bbox" : "nearest_center"
       });
-      document.getElementById("detailPanel").innerHTML = `
+      setDetailPanel(`
         <h2>Spatial Pick Feature</h2>
         <p><b>${escapeHtml(pickSourceLabel(pickSource))}</b></p>
         <p><b>featureId</b> <span class="mono">${escapeHtml(feature.featureId)}</span></p>
@@ -2117,7 +2263,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         <p><b>screen distance</b> ${formatNumber(feature.screenDistancePx)} px</p>
         <p class="mono">bbox: ${escapeHtml(JSON.stringify(feature.bbox || null))}</p>
         <p class="mono">center: ${escapeHtml(JSON.stringify(feature.center || null))}</p>
-      `;
+      `);
       refresh(window.viewer);
     }
     function showPickMiss() {
@@ -2131,11 +2277,11 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         visualSelection: "source_qa_visible",
         bboxVisualSource: "source_qa"
       });
-      document.getElementById("detailPanel").innerHTML = `
+      setDetailPanel(`
         <h2>Pick Miss</h2>
         <p><b>${escapeHtml(pickSourceLabel("miss"))}</b></p>
         <p class="muted">Cesium scene.pick 與 spatial_pick_index fallback 都沒有命中。</p>
-      `;
+      `);
       refresh(window.viewer);
     }
     function wireReviewNavigation(viewer) {
@@ -2218,6 +2364,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
       if (viewer.scene.globe) {
         viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString("#0b1118");
       }
+      setupCompactPanels();
       setupWmtsBasemap(viewer);
       const approved = await loadJson(DATA_FILES.approved, "embeddedSourcesManifest");
       const overlays = await loadJson(DATA_FILES.overlays, "embeddedDebugOverlays");
@@ -2238,6 +2385,8 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
         if (!document.getElementById("previewPickOverlayToggle").checked) clearSpatialPickHighlight(viewer);
       });
       document.getElementById("doubleSideDebugToggle").addEventListener("change", () => setGeometryPreviewVisible(document.getElementById("geometryPreviewToggle").checked && state.geometryPreviewLoaded));
+      document.getElementById("lineWidthModeSelect").addEventListener("change", () => reloadGeometryPreviewVariant(viewer));
+      document.getElementById("materialModeSelect").addEventListener("change", () => reloadGeometryPreviewVariant(viewer));
       document.getElementById("semanticModeSelect").addEventListener("change", () => refresh(viewer));
       document.getElementById("semanticCategoryFilter").addEventListener("change", () => refresh(viewer));
       document.getElementById("badGeometryOnlyToggle").addEventListener("change", () => refresh(viewer));
@@ -2286,7 +2435,7 @@ pub fn render_publish_viewer_html_with_data_and_spatial(
       renderPickDebugPanel();
       refresh(viewer);
       await toggleGeometryPreview(viewer);
-      if (state.approved[0]) showSourceDetail(state.approved[0].source_id, "approved");
+      if (state.approved[0]) showSourceDetail(state.approved[0].source_id, "approved", false);
       if (state.entities.length) viewer.zoomTo(viewer.entities);
     }
     main().catch(err => status(String(err && err.stack || err)));

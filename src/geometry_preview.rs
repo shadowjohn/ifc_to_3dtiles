@@ -11,9 +11,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    cad_entity_inspect::scan_wkt_coordinates,
     crs::{enu_to_ecef_transform, project_to_wgs84},
     geometry::{Bounds, Mesh, Vec3},
-    glb::build_glb_with_extras,
+    glb::build_glb_without_batch_ids,
     inspect_drilldown::{ApprovalManifest, ApprovalManifests},
     project::ProjectManifest,
 };
@@ -46,6 +47,86 @@ pub struct GeometryPreviewBuildOutput {
     pub report: GeometryPublishReport,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewLineWidthMode {
+    Wide,
+    Thin,
+}
+
+impl PreviewLineWidthMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Wide => "wide",
+            Self::Thin => "thin",
+        }
+    }
+
+    fn multiplier(self) -> f64 {
+        match self {
+            Self::Wide => LINE_WIDTH_EXAGGERATION,
+            Self::Thin => 1.0,
+        }
+    }
+}
+
+impl Default for PreviewLineWidthMode {
+    fn default() -> Self {
+        Self::Wide
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewMaterialMode {
+    Category,
+    Source,
+    Plain,
+}
+
+impl PreviewMaterialMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Category => "category",
+            Self::Source => "source",
+            Self::Plain => "plain",
+        }
+    }
+}
+
+impl Default for PreviewMaterialMode {
+    fn default() -> Self {
+        Self::Category
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GeometryPreviewBuildOptions {
+    pub geometry_wkt_cache: BTreeMap<(String, i64), String>,
+    pub line_width_mode: PreviewLineWidthMode,
+    pub material_mode: PreviewMaterialMode,
+}
+
+impl Default for GeometryPreviewBuildOptions {
+    fn default() -> Self {
+        Self {
+            geometry_wkt_cache: BTreeMap::new(),
+            line_width_mode: PreviewLineWidthMode::Wide,
+            material_mode: PreviewMaterialMode::Category,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeometryPreviewVariant {
+    pub material_mode: String,
+    pub line_width_mode: String,
+    pub raw_glb_path: String,
+    pub tile_glb_path: String,
+    pub tileset_path: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GeometryPublishReport {
     pub generated_at: String,
@@ -60,6 +141,23 @@ pub struct GeometryPublishReport {
     pub debug_marker_count: usize,
     pub degenerate_skipped_count: usize,
     pub debug_inflated_feature_count: usize,
+    #[serde(rename = "proxyFeatureCount")]
+    pub proxy_feature_count: usize,
+    #[serde(rename = "realGeometryFeatureCount")]
+    pub real_geometry_feature_count: usize,
+    #[serde(rename = "proxyReasonCounts")]
+    pub proxy_reason_counts: BTreeMap<String, usize>,
+    #[serde(rename = "realGeometryReasonCounts")]
+    pub real_geometry_reason_counts: BTreeMap<String, usize>,
+    #[serde(rename = "skippedDegenerateCount")]
+    pub skipped_degenerate_count: usize,
+    #[serde(rename = "normalFixedCount")]
+    pub normal_fixed_count: usize,
+    #[serde(rename = "doubleSidedSurfaceCount")]
+    pub double_sided_surface_count: usize,
+    #[serde(rename = "materialCategoryCounts")]
+    pub material_category_counts: BTreeMap<String, usize>,
+    pub linework_category_count: usize,
     pub visual_category_counts: BTreeMap<String, usize>,
     pub strict_category_counts: BTreeMap<String, usize>,
     pub suggested_category_counts: BTreeMap<String, usize>,
@@ -85,7 +183,31 @@ pub struct GeometryPublishReport {
     pub raw_glb_path: String,
     pub tile_glb_path: String,
     pub tileset_path: String,
+    #[serde(rename = "previewVariants")]
+    pub preview_variants: Vec<GeometryPreviewVariant>,
     pub geometry_file_size: u64,
+    #[serde(rename = "semanticClassificationNote")]
+    pub semantic_classification_note: String,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeometryFidelityReport {
+    pub generated_at: String,
+    pub fidelity_version: u32,
+    pub proxy_feature_count: usize,
+    pub real_geometry_feature_count: usize,
+    pub proxy_reason_counts: BTreeMap<String, usize>,
+    pub real_geometry_reason_counts: BTreeMap<String, usize>,
+    pub line_feature_count: usize,
+    pub surface_feature_count: usize,
+    pub skipped_degenerate_count: usize,
+    pub normal_fixed_count: usize,
+    pub double_sided_surface_count: usize,
+    pub material_category_counts: BTreeMap<String, usize>,
+    pub preview_variants: Vec<GeometryPreviewVariant>,
+    pub semantic_classification_note: String,
     pub warnings: Vec<String>,
 }
 
@@ -237,6 +359,23 @@ impl PreviewCleanupAction {
             Self::KeepRaw => "keep_raw",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GeometryMode {
+    Proxy,
+    Real,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HybridGeometryDecision {
+    mode: GeometryMode,
+    reason: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RealGeometryStats {
+    normal_fixed_count: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -395,6 +534,26 @@ pub fn build_minimal_geometry_preview_with_semantic_rules(
     features: &[GeometryPreviewFeature],
     semantic_rules: &SemanticRulesConfig,
 ) -> Result<GeometryPreviewBuildOutput> {
+    build_hybrid_geometry_preview_with_semantic_rules(
+        source_id,
+        origin_epsg3826,
+        origin_wgs84,
+        model_matrix,
+        features,
+        semantic_rules,
+        &GeometryPreviewBuildOptions::default(),
+    )
+}
+
+pub fn build_hybrid_geometry_preview_with_semantic_rules(
+    source_id: &str,
+    origin_epsg3826: [f64; 3],
+    origin_wgs84: [f64; 3],
+    model_matrix: [f64; 16],
+    features: &[GeometryPreviewFeature],
+    semantic_rules: &SemanticRulesConfig,
+    options: &GeometryPreviewBuildOptions,
+) -> Result<GeometryPreviewBuildOutput> {
     ensure!(!features.is_empty(), "geometry preview has no features");
     ensure!(
         features.len() <= u16::MAX as usize,
@@ -411,6 +570,14 @@ pub fn build_minimal_geometry_preview_with_semantic_rules(
     let mut debug_marker_count = 0;
     let mut degenerate_skipped_count = 0;
     let mut debug_inflated_feature_count = 0;
+    let mut proxy_feature_count = 0;
+    let mut real_geometry_feature_count = 0;
+    let mut proxy_reason_counts = BTreeMap::new();
+    let mut real_geometry_reason_counts = BTreeMap::new();
+    let mut normal_fixed_count = 0;
+    let mut double_sided_surface_count = 0;
+    let mut material_category_counts = BTreeMap::new();
+    let mut linework_category_count = 0;
     let mut strict_category_counts = BTreeMap::new();
     let mut suggested_category_counts = BTreeMap::new();
     let mut category_confidence_histogram = BTreeMap::new();
@@ -448,19 +615,31 @@ pub fn build_minimal_geometry_preview_with_semantic_rules(
         *semantic_matched_rule_counts
             .entry(semantic.matched_rule_id.clone())
             .or_insert(0) += 1;
+        *material_category_counts
+            .entry(material_category_name(
+                &semantic,
+                options.material_mode,
+                feature,
+            ))
+            .or_insert(0) += 1;
+        if semantic.suggested_category == VisualCategory::Linework {
+            linework_category_count += 1;
+        }
         match kind {
             PreviewKind::Line => {
                 line_feature_count += 1;
             }
             PreviewKind::Surface => {
                 surface_feature_count += 1;
+                double_sided_surface_count += 1;
             }
             PreviewKind::Fallback => {
                 fallback_feature_count += 1;
             }
         }
 
-        let Some(bbox) = effective_preview_bbox(feature, cleanup_action)? else {
+        let Some(bbox) = effective_preview_bbox_with_options(feature, cleanup_action, options)?
+        else {
             skipped_tiny_feature_count += 1;
             degenerate_skipped_count += 1;
             continue;
@@ -469,15 +648,70 @@ pub fn build_minimal_geometry_preview_with_semantic_rules(
             PreviewCleanupAction::Skip => unreachable!("skip already returned None"),
             PreviewCleanupAction::KeepAsPointMarker => {
                 debug_marker_count += 1;
-                visual_category_color(semantic.suggested_category)
+                preview_material_color(feature, &semantic, options.material_mode)
             }
             PreviewCleanupAction::InflateForDebugOnly => {
                 debug_inflated_feature_count += 1;
-                visual_category_color(semantic.suggested_category)
+                preview_material_color(feature, &semantic, options.material_mode)
             }
-            PreviewCleanupAction::KeepRaw => visual_category_color(semantic.suggested_category),
+            PreviewCleanupAction::KeepRaw => {
+                preview_material_color(feature, &semantic, options.material_mode)
+            }
         };
-        append_preview_box(&mut mesh, bbox, origin_epsg3826, batch_id as u16, color);
+        let wkt = options
+            .geometry_wkt_cache
+            .get(&(feature.source_id.clone(), feature.feature_id));
+        let decision = hybrid_geometry_decision(feature, kind, cleanup_action, &semantic, wkt);
+        match decision.mode {
+            GeometryMode::Real => {
+                let real = wkt
+                    .and_then(|text| {
+                        append_real_geometry(
+                            &mut mesh,
+                            text,
+                            feature,
+                            origin_epsg3826,
+                            batch_id as u16,
+                            color,
+                            options,
+                        )
+                        .ok()
+                    })
+                    .flatten();
+                if let Some(stats) = real {
+                    real_geometry_feature_count += 1;
+                    normal_fixed_count += stats.normal_fixed_count;
+                    *real_geometry_reason_counts
+                        .entry(decision.reason)
+                        .or_insert(0) += 1;
+                } else {
+                    proxy_feature_count += 1;
+                    *proxy_reason_counts
+                        .entry("real_geometry_invalid_fallback".to_string())
+                        .or_insert(0) += 1;
+                    append_proxy_geometry(
+                        &mut mesh,
+                        bbox,
+                        feature,
+                        origin_epsg3826,
+                        batch_id as u16,
+                        color,
+                    );
+                }
+            }
+            GeometryMode::Proxy => {
+                proxy_feature_count += 1;
+                *proxy_reason_counts.entry(decision.reason).or_insert(0) += 1;
+                append_proxy_geometry(
+                    &mut mesh,
+                    bbox,
+                    feature,
+                    origin_epsg3826,
+                    batch_id as u16,
+                    color,
+                );
+            }
+        }
     }
 
     ensure!(!mesh.is_empty(), "geometry preview mesh is empty");
@@ -496,12 +730,14 @@ pub fn build_minimal_geometry_preview_with_semantic_rules(
         "suggested_category_counts": suggested_category_counts.clone(),
         "semanticRulesSource": semantic_rules.source.clone(),
         "semanticRulesVersion": semantic_rules.version,
-        "note": "Entity bbox proxy preview; not production geometry fidelity"
+        "geometry_mode": "hybrid_proxy_real_pilot",
+        "note": "Hybrid preview; high-confidence WKT may use real geometry, other features use conservative proxy"
     });
-    let glb = build_glb_with_extras(&mesh, Some(extras))?;
+    let glb = build_glb_without_batch_ids(&mesh, Some(extras))?;
+    let semantic_classification_note = "suggested_unknown_ratio is default rules suggested classification, not formal BIM classification".to_string();
     let report = GeometryPublishReport {
         generated_at: chrono_like_now(),
-        preview_version: 1,
+        preview_version: 2,
         source_count: approved_source_ids.len(),
         approved_source_ids,
         feature_count,
@@ -512,6 +748,15 @@ pub fn build_minimal_geometry_preview_with_semantic_rules(
         debug_marker_count,
         degenerate_skipped_count,
         debug_inflated_feature_count,
+        proxy_feature_count,
+        real_geometry_feature_count,
+        proxy_reason_counts,
+        real_geometry_reason_counts,
+        skipped_degenerate_count: degenerate_skipped_count,
+        normal_fixed_count,
+        double_sided_surface_count,
+        material_category_counts,
+        linework_category_count,
         visual_category_counts,
         strict_category_counts,
         suggested_category_counts,
@@ -523,8 +768,12 @@ pub fn build_minimal_geometry_preview_with_semantic_rules(
         semantic_rules_source: semantic_rules.source.clone(),
         semantic_rules_version: semantic_rules.version,
         semantic_matched_rule_counts,
-        line_width_exaggeration: LINE_WIDTH_EXAGGERATION,
-        surface_shading_mode: "category_color_with_normals".to_string(),
+        line_width_exaggeration: options.line_width_mode.multiplier(),
+        surface_shading_mode: format!(
+            "hybrid_{}_{}_with_normals",
+            options.material_mode.as_str(),
+            options.line_width_mode.as_str()
+        ),
         double_side_debug_available: true,
         vertex_count: mesh.positions.len(),
         triangle_count: mesh.triangle_count(),
@@ -535,9 +784,11 @@ pub fn build_minimal_geometry_preview_with_semantic_rules(
         raw_glb_path: "raw.glb".to_string(),
         tile_glb_path: "tile.glb".to_string(),
         tileset_path: "tileset.json".to_string(),
+        preview_variants: default_preview_variants(),
         geometry_file_size: glb.len() as u64,
+        semantic_classification_note,
         warnings: vec![
-            "minimal preview uses entity bbox proxy geometry, not final CAD mesh fidelity"
+            "hybrid preview uses real WKT geometry only for high-confidence pilot features; fallback stays bbox proxy"
                 .to_string(),
         ],
     };
@@ -546,6 +797,14 @@ pub fn build_minimal_geometry_preview_with_semantic_rules(
 }
 
 pub fn build_geometry_preview_tileset_json(model_matrix: [f64; 16], local_bbox: [f64; 6]) -> Value {
+    build_geometry_preview_tileset_json_with_uri(model_matrix, local_bbox, "tile.glb")
+}
+
+pub fn build_geometry_preview_tileset_json_with_uri(
+    model_matrix: [f64; 16],
+    local_bbox: [f64; 6],
+    content_uri: &str,
+) -> Value {
     let cx = (local_bbox[0] + local_bbox[3]) * 0.5;
     let cy = (local_bbox[1] + local_bbox[4]) * 0.5;
     let cz = (local_bbox[2] + local_bbox[5]) * 0.5;
@@ -566,7 +825,7 @@ pub fn build_geometry_preview_tileset_json(model_matrix: [f64; 16], local_bbox: 
             "refine": "ADD",
             "transform": model_matrix,
             "content": {
-                "uri": "tile.glb"
+                "uri": content_uri
             }
         }
     })
@@ -787,13 +1046,20 @@ pub fn write_geometry_preview_outputs(input: &Path, output: &Path) -> Result<()>
     let origin_wgs84 = [lonlat.lon_deg, lonlat.lat_deg, origin_epsg3826[2]];
     let model_matrix = enu_to_ecef_transform(lonlat.lon_deg, lonlat.lat_deg, origin_epsg3826[2]);
     let semantic_rules = SemanticRulesConfig::load_project_default()?;
-    let preview = build_minimal_geometry_preview_with_semantic_rules(
+    let wkt_cache = read_geometry_wkt_cache(&conn, &approved_source_ids)?;
+    let default_options = GeometryPreviewBuildOptions {
+        geometry_wkt_cache: wkt_cache.clone(),
+        line_width_mode: PreviewLineWidthMode::Wide,
+        material_mode: PreviewMaterialMode::Category,
+    };
+    let preview = build_hybrid_geometry_preview_with_semantic_rules(
         "*",
         origin_epsg3826,
         origin_wgs84,
         model_matrix,
         &features,
         &semantic_rules,
+        &default_options,
     )?;
     let diagnostic = build_geometry_diagnostic_report_with_semantic_rules(
         manifest.source_epsg,
@@ -823,6 +1089,25 @@ pub fn write_geometry_preview_outputs(input: &Path, output: &Path) -> Result<()>
         serde_json::to_vec_pretty(&preview.report)?,
     )
     .with_context(|| "寫入 geometry_publish_report.json 失敗".to_string())?;
+    fs::write(
+        preview_dir.join("geometry_fidelity_report.json"),
+        serde_json::to_vec_pretty(&geometry_fidelity_report_from_publish(&preview.report))?,
+    )
+    .with_context(|| "寫入 geometry_fidelity_report.json 失敗".to_string())?;
+    fs::write(
+        output.join("geometry_fidelity_report.json"),
+        serde_json::to_vec_pretty(&geometry_fidelity_report_from_publish(&preview.report))?,
+    )
+    .with_context(|| "寫入 publish root geometry_fidelity_report.json 失敗".to_string())?;
+    write_geometry_preview_variants(
+        &preview_dir,
+        origin_epsg3826,
+        origin_wgs84,
+        model_matrix,
+        &features,
+        &semantic_rules,
+        &wkt_cache,
+    )?;
     fs::write(
         preview_dir.join("geometry_diagnostic_report.json"),
         serde_json::to_vec_pretty(&diagnostic)?,
@@ -929,9 +1214,17 @@ fn effective_preview_bbox(
     feature: &GeometryPreviewFeature,
     action: PreviewCleanupAction,
 ) -> Result<Option<[f64; 6]>> {
+    effective_preview_bbox_with_options(feature, action, &GeometryPreviewBuildOptions::default())
+}
+
+fn effective_preview_bbox_with_options(
+    feature: &GeometryPreviewFeature,
+    action: PreviewCleanupAction,
+    options: &GeometryPreviewBuildOptions,
+) -> Result<Option<[f64; 6]>> {
     let kind = preview_kind(feature);
     let min_thickness = match kind {
-        PreviewKind::Line => LINE_THICKNESS_M,
+        PreviewKind::Line => LINE_THICKNESS_M * options.line_width_mode.multiplier(),
         PreviewKind::Surface | PreviewKind::Fallback => SURFACE_MIN_THICKNESS_M,
     };
     let bbox = normalize_bbox(feature.bbox);
@@ -943,6 +1236,249 @@ fn effective_preview_bbox(
         PreviewCleanupAction::InflateForDebugOnly => Ok(Some(expand_bbox(bbox, min_thickness)?)),
         PreviewCleanupAction::KeepRaw => Ok(Some(expand_bbox(bbox, min_thickness)?)),
     }
+}
+
+fn hybrid_geometry_decision(
+    feature: &GeometryPreviewFeature,
+    kind: PreviewKind,
+    cleanup_action: PreviewCleanupAction,
+    semantic: &SemanticInference,
+    wkt: Option<&String>,
+) -> HybridGeometryDecision {
+    if cleanup_action == PreviewCleanupAction::Skip {
+        return proxy_decision("degenerate_skipped");
+    }
+    if cleanup_action == PreviewCleanupAction::KeepAsPointMarker {
+        return proxy_decision("debug_marker");
+    }
+    if wkt.is_none() {
+        return proxy_decision("missing_wkt");
+    }
+    if semantic.suggested_category == VisualCategory::Unknown
+        || semantic.suggested_category == VisualCategory::Annotation
+        || semantic.suggested_category == VisualCategory::Marker
+    {
+        return proxy_decision("annotation_unknown_or_marker");
+    }
+    if !has_high_geometry_confidence(semantic) {
+        return proxy_decision("low_confidence");
+    }
+    match kind {
+        PreviewKind::Line => HybridGeometryDecision {
+            mode: GeometryMode::Real,
+            reason: "high_confidence_linework_wkt".to_string(),
+        },
+        PreviewKind::Surface if real_surface_type_supported(&feature.geometry_type) => {
+            HybridGeometryDecision {
+                mode: GeometryMode::Real,
+                reason: "high_confidence_surface_wkt".to_string(),
+            }
+        }
+        PreviewKind::Surface => proxy_decision("unsupported_surface_wkt"),
+        PreviewKind::Fallback => proxy_decision("unsupported_geometry_type"),
+    }
+}
+
+fn proxy_decision(reason: &str) -> HybridGeometryDecision {
+    HybridGeometryDecision {
+        mode: GeometryMode::Proxy,
+        reason: reason.to_string(),
+    }
+}
+
+fn has_high_geometry_confidence(semantic: &SemanticInference) -> bool {
+    semantic.strict_confidence >= 0.85 || semantic.suggested_confidence >= 0.75
+}
+
+fn real_surface_type_supported(geometry_type: &str) -> bool {
+    let upper = geometry_type.to_ascii_uppercase();
+    upper.contains("POLYGON") || upper.contains("TRIANGLE")
+}
+
+fn append_proxy_geometry(
+    mesh: &mut Mesh,
+    bbox: [f64; 6],
+    feature: &GeometryPreviewFeature,
+    origin: [f64; 3],
+    batch_id: u16,
+    color: [f32; 4],
+) {
+    if preview_cleanup_action(feature) == PreviewCleanupAction::KeepAsPointMarker {
+        append_debug_marker(mesh, bbox, origin, batch_id, color);
+    } else {
+        append_preview_box(mesh, bbox, origin, batch_id, color);
+    }
+}
+
+fn append_real_geometry(
+    mesh: &mut Mesh,
+    wkt: &str,
+    feature: &GeometryPreviewFeature,
+    origin: [f64; 3],
+    batch_id: u16,
+    color: [f32; 4],
+    options: &GeometryPreviewBuildOptions,
+) -> Result<Option<RealGeometryStats>> {
+    let scan = scan_wkt_coordinates(wkt).map_err(anyhow::Error::msg)?;
+    if scan
+        .points
+        .iter()
+        .any(|point| !point.iter().all(|value| value.is_finite()))
+    {
+        return Ok(None);
+    }
+    match preview_kind(feature) {
+        PreviewKind::Line => {
+            append_real_line_geometry(mesh, &scan.points, origin, batch_id, color, options)
+        }
+        PreviewKind::Surface => {
+            append_real_surface_geometry(mesh, &scan.points, origin, batch_id, color)
+        }
+        PreviewKind::Fallback => Ok(None),
+    }
+}
+
+fn append_real_line_geometry(
+    mesh: &mut Mesh,
+    points: &[[f64; 3]],
+    origin: [f64; 3],
+    batch_id: u16,
+    color: [f32; 4],
+    options: &GeometryPreviewBuildOptions,
+) -> Result<Option<RealGeometryStats>> {
+    if points.len() < 2 {
+        return Ok(None);
+    }
+    let thickness = LINE_THICKNESS_M * options.line_width_mode.multiplier();
+    let mut segment_count = 0;
+    for segment in points.windows(2) {
+        let a = Vec3::new(segment[0][0], segment[0][1], segment[0][2]);
+        let b = Vec3::new(segment[1][0], segment[1][1], segment[1][2]);
+        let length = (b - a).length();
+        if length < TINY_LINE_LENGTH_M {
+            continue;
+        }
+        let splits = (length / 50.0).ceil().max(1.0) as usize;
+        for index in 0..splits {
+            let t0 = index as f64 / splits as f64;
+            let t1 = (index + 1) as f64 / splits as f64;
+            let p0 = a + (b - a) * t0;
+            let p1 = a + (b - a) * t1;
+            let bbox = expand_bbox(
+                bbox_from_two_points(p0.to_array(), p1.to_array()),
+                thickness,
+            )?;
+            append_preview_box(mesh, bbox, origin, batch_id, color);
+            segment_count += 1;
+        }
+    }
+    if segment_count == 0 {
+        return Ok(None);
+    }
+    Ok(Some(RealGeometryStats {
+        normal_fixed_count: 0,
+    }))
+}
+
+fn append_real_surface_geometry(
+    mesh: &mut Mesh,
+    points: &[[f64; 3]],
+    origin: [f64; 3],
+    batch_id: u16,
+    color: [f32; 4],
+) -> Result<Option<RealGeometryStats>> {
+    let mut ring = points.to_vec();
+    while ring.len() >= 2 && distance3(*ring.first().unwrap(), *ring.last().unwrap()) <= 1e-9 {
+        ring.pop();
+    }
+    if ring.len() < 3 {
+        return Ok(None);
+    }
+    let anchor = local_point(ring[0], origin);
+    let mut triangle_count = 0;
+    let mut normal_fixed_count = 0;
+    for index in 1..ring.len().saturating_sub(1) {
+        let b = local_point(ring[index], origin);
+        let c = local_point(ring[index + 1], origin);
+        if append_triangle_auto_normal(mesh, anchor, b, c, batch_id, color) {
+            triangle_count += 1;
+            normal_fixed_count += 1;
+        }
+    }
+    if triangle_count == 0 {
+        return Ok(None);
+    }
+    Ok(Some(RealGeometryStats { normal_fixed_count }))
+}
+
+fn append_debug_marker(
+    mesh: &mut Mesh,
+    bbox: [f64; 6],
+    origin: [f64; 3],
+    batch_id: u16,
+    color: [f32; 4],
+) {
+    append_preview_box(mesh, bbox, origin, batch_id, color);
+    let center = bbox_center(bbox);
+    let size = bbox_size(bbox);
+    let span = size[0].max(size[1]).max(size[2]).max(DEBUG_MARKER_SIZE_M) * 0.75;
+    let arms = [
+        (
+            [center[0] - span, center[1], center[2]],
+            [center[0] + span, center[1], center[2]],
+        ),
+        (
+            [center[0], center[1] - span, center[2]],
+            [center[0], center[1] + span, center[2]],
+        ),
+        (
+            [center[0], center[1], center[2] - span],
+            [center[0], center[1], center[2] + span],
+        ),
+    ];
+    for (a, b) in arms {
+        let Ok(arm_bbox) = expand_bbox(bbox_from_two_points(a, b), LINE_THICKNESS_M) else {
+            continue;
+        };
+        append_preview_box(mesh, arm_bbox, origin, batch_id, color);
+    }
+}
+
+fn append_triangle_auto_normal(
+    mesh: &mut Mesh,
+    a: [f64; 3],
+    b: [f64; 3],
+    c: [f64; 3],
+    batch_id: u16,
+    color: [f32; 4],
+) -> bool {
+    let ab = Vec3::new(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    let ac = Vec3::new(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
+    let normal = ab.cross(ac);
+    if normal.length() <= 1e-9 {
+        return false;
+    }
+    append_triangle(
+        mesh,
+        a,
+        b,
+        c,
+        normal.normalized().to_array(),
+        batch_id,
+        color,
+    );
+    true
+}
+
+fn bbox_from_two_points(a: [f64; 3], b: [f64; 3]) -> [f64; 6] {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].min(b[2]),
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].max(b[2]),
+    ]
 }
 
 fn marker_bbox(center: [f64; 3], size: f64) -> [f64; 6] {
@@ -1270,6 +1806,111 @@ fn visual_category_color(category: VisualCategory) -> [f32; 4] {
         VisualCategory::Linework => [1.0, 0.78, 0.24, 1.0],
         VisualCategory::Marker => [1.0, 0.2, 0.75, 1.0],
         VisualCategory::Unknown => [0.68, 0.70, 0.72, 1.0],
+    }
+}
+
+fn preview_material_color(
+    feature: &GeometryPreviewFeature,
+    semantic: &SemanticInference,
+    mode: PreviewMaterialMode,
+) -> [f32; 4] {
+    match mode {
+        PreviewMaterialMode::Category => visual_category_color(semantic.suggested_category),
+        PreviewMaterialMode::Source => source_hash_color(&feature.source_id),
+        PreviewMaterialMode::Plain => [0.72, 0.74, 0.76, 1.0],
+    }
+}
+
+fn material_category_name(
+    semantic: &SemanticInference,
+    mode: PreviewMaterialMode,
+    feature: &GeometryPreviewFeature,
+) -> String {
+    match mode {
+        PreviewMaterialMode::Category => semantic.suggested_category.as_str().to_string(),
+        PreviewMaterialMode::Source => format!("source:{}", feature.source_id),
+        PreviewMaterialMode::Plain => "plain".to_string(),
+    }
+}
+
+fn source_hash_color(source_id: &str) -> [f32; 4] {
+    let mut hash = 0_u32;
+    for byte in source_id.bytes() {
+        hash = hash.wrapping_mul(16777619) ^ byte as u32;
+    }
+    let palette = [
+        [0.31, 0.72, 1.0, 1.0],
+        [1.0, 0.67, 0.25, 1.0],
+        [0.62, 0.86, 0.36, 1.0],
+        [0.73, 0.53, 1.0, 1.0],
+        [0.26, 0.84, 0.78, 1.0],
+    ];
+    palette[(hash as usize) % palette.len()]
+}
+
+fn default_preview_variants() -> Vec<GeometryPreviewVariant> {
+    let mut variants = Vec::new();
+    for material_mode in [
+        PreviewMaterialMode::Category,
+        PreviewMaterialMode::Source,
+        PreviewMaterialMode::Plain,
+    ] {
+        for line_width_mode in [PreviewLineWidthMode::Wide, PreviewLineWidthMode::Thin] {
+            let suffix = preview_variant_suffix(material_mode, line_width_mode);
+            variants.push(GeometryPreviewVariant {
+                material_mode: material_mode.as_str().to_string(),
+                line_width_mode: line_width_mode.as_str().to_string(),
+                raw_glb_path: if suffix.is_empty() {
+                    "raw.glb".to_string()
+                } else {
+                    format!("raw_{suffix}.glb")
+                },
+                tile_glb_path: if suffix.is_empty() {
+                    "tile.glb".to_string()
+                } else {
+                    format!("tile_{suffix}.glb")
+                },
+                tileset_path: if suffix.is_empty() {
+                    "tileset.json".to_string()
+                } else {
+                    format!("tileset_{suffix}.json")
+                },
+            });
+        }
+    }
+    variants
+}
+
+fn preview_variant_suffix(
+    material_mode: PreviewMaterialMode,
+    line_width_mode: PreviewLineWidthMode,
+) -> String {
+    if material_mode == PreviewMaterialMode::Category
+        && line_width_mode == PreviewLineWidthMode::Wide
+    {
+        String::new()
+    } else {
+        format!("{}_{}", material_mode.as_str(), line_width_mode.as_str())
+    }
+}
+
+fn geometry_fidelity_report_from_publish(report: &GeometryPublishReport) -> GeometryFidelityReport {
+    GeometryFidelityReport {
+        generated_at: report.generated_at.clone(),
+        fidelity_version: 1,
+        proxy_feature_count: report.proxy_feature_count,
+        real_geometry_feature_count: report.real_geometry_feature_count,
+        proxy_reason_counts: report.proxy_reason_counts.clone(),
+        real_geometry_reason_counts: report.real_geometry_reason_counts.clone(),
+        line_feature_count: report.line_feature_count,
+        surface_feature_count: report.surface_feature_count,
+        skipped_degenerate_count: report.skipped_degenerate_count,
+        normal_fixed_count: report.normal_fixed_count,
+        double_sided_surface_count: report.double_sided_surface_count,
+        material_category_counts: report.material_category_counts.clone(),
+        preview_variants: report.preview_variants.clone(),
+        semantic_classification_note: report.semantic_classification_note.clone(),
+        warnings: report.warnings.clone(),
     }
 }
 
@@ -1988,6 +2629,98 @@ fn read_geometry_preview_features(
         features.push(row?);
     }
     Ok(features)
+}
+
+fn read_geometry_wkt_cache(
+    conn: &Connection,
+    source_ids: &[String],
+) -> Result<BTreeMap<(String, i64), String>> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entity_geometry')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(BTreeMap::new());
+    }
+
+    let mut cache = BTreeMap::new();
+    let mut stmt = conn.prepare(
+        "SELECT source_id, fid, geometry_wkt
+         FROM entity_geometry
+         WHERE source_id = ?1 AND geometry_wkt IS NOT NULL AND TRIM(geometry_wkt) <> ''
+         ORDER BY fid",
+    )?;
+    for source_id in source_ids {
+        let rows = stmt.query_map(params![source_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (source_id, fid, wkt) = row?;
+            cache.insert((source_id, fid), wkt);
+        }
+    }
+    Ok(cache)
+}
+
+fn write_geometry_preview_variants(
+    preview_dir: &Path,
+    origin_epsg3826: [f64; 3],
+    origin_wgs84: [f64; 3],
+    model_matrix: [f64; 16],
+    features: &[GeometryPreviewFeature],
+    semantic_rules: &SemanticRulesConfig,
+    wkt_cache: &BTreeMap<(String, i64), String>,
+) -> Result<()> {
+    for material_mode in [
+        PreviewMaterialMode::Category,
+        PreviewMaterialMode::Source,
+        PreviewMaterialMode::Plain,
+    ] {
+        for line_width_mode in [PreviewLineWidthMode::Wide, PreviewLineWidthMode::Thin] {
+            if material_mode == PreviewMaterialMode::Category
+                && line_width_mode == PreviewLineWidthMode::Wide
+            {
+                continue;
+            }
+            let options = GeometryPreviewBuildOptions {
+                geometry_wkt_cache: wkt_cache.clone(),
+                line_width_mode,
+                material_mode,
+            };
+            let variant = build_hybrid_geometry_preview_with_semantic_rules(
+                "*",
+                origin_epsg3826,
+                origin_wgs84,
+                model_matrix,
+                features,
+                semantic_rules,
+                &options,
+            )?;
+            let suffix = preview_variant_suffix(material_mode, line_width_mode);
+            let raw_name = format!("raw_{suffix}.glb");
+            let tile_name = format!("tile_{suffix}.glb");
+            let tileset_name = format!("tileset_{suffix}.json");
+            fs::write(preview_dir.join(&raw_name), &variant.glb)
+                .with_context(|| format!("寫入 {raw_name} 失敗"))?;
+            fs::write(preview_dir.join(&tile_name), &variant.glb)
+                .with_context(|| format!("寫入 {tile_name} 失敗"))?;
+            fs::write(
+                preview_dir.join(&tileset_name),
+                serde_json::to_vec_pretty(&build_geometry_preview_tileset_json_with_uri(
+                    variant.report.model_matrix,
+                    variant.report.local_bbox,
+                    &tile_name,
+                ))?,
+            )
+            .with_context(|| format!("寫入 {tileset_name} 失敗"))?;
+        }
+    }
+    Ok(())
 }
 
 fn read_source_percentile_bbox(conn: &Connection, source_id: &str) -> Result<Option<[f64; 6]>> {

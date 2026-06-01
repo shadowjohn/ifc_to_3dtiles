@@ -461,7 +461,10 @@
       viewer.scene.globe.translucency.enabled = false;
       viewer.scene.globe.translucency.frontFaceAlpha = 1.0;
       viewer.scene.globe.translucency.backFaceAlpha = 1.0;
-      viewer.scene.highDynamicRange = false;
+      viewer.scene.highDynamicRange = true;
+      if (Cesium.Tonemapper && viewer.scene.postProcessStages) {
+        viewer.scene.postProcessStages.tonemapper = Cesium.Tonemapper.PBR_NEUTRAL || Cesium.Tonemapper.ACES;
+      }
       viewer.scene.pickTranslucentDepth = true;
       viewer.scene.renderError.addEventListener(function (scene, error) {
         const detail = describeError(error);
@@ -499,6 +502,20 @@
       } catch (error) {
         status.textContent = "Tileset load failed: " + describeError(error);
         throw error;
+      }
+
+      function disableDynamicEnvironmentMap(target) {
+        try {
+          const environmentMapManager = target && target.environmentMapManager;
+          if (environmentMapManager && "enabled" in environmentMapManager) {
+            environmentMapManager.enabled = false;
+          }
+          if (target && target.imageBasedLighting && "imageBasedLightingFactor" in target.imageBasedLighting) {
+            target.imageBasedLighting.imageBasedLightingFactor = new Cesium.Cartesian2(1.0, 1.0);
+          }
+        } catch (error) {
+          console.warn("dynamic environment map unavailable", error);
+        }
       }
 
       function setBasemap(key, options) {
@@ -856,8 +873,10 @@
         appState.tilesetPromises[mode] = Cesium.Cesium3DTileset.fromUrl(getTilesetUrlForMode(mode), {
           maximumScreenSpaceError: 8,
           skipLevelOfDetail: false,
-          enableDebugWireframe: true
+          enableDebugWireframe: true,
+          environmentMapOptions: { enabled: false }
         }).then(function (tileset) {
+          disableDynamicEnvironmentMap(tileset);
           tileset.show = false;
           appState.tilesets[mode] = tileset;
           viewer.scene.primitives.add(tileset);
@@ -1169,8 +1188,10 @@
 
         appState.selectedTilesetPromises[mode] = Cesium.Cesium3DTileset.fromUrl(getTilesetUrlForMode(mode), {
           maximumScreenSpaceError: 4,
-          skipLevelOfDetail: false
+          skipLevelOfDetail: false,
+          environmentMapOptions: { enabled: false }
         }).then(function (selectedTileset) {
+          disableDynamicEnvironmentMap(selectedTileset);
           selectedTileset.show = false;
           installSelectedExplosionShader(selectedTileset, mode);
           appState.selectedTilesets[mode] = selectedTileset;

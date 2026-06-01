@@ -8,6 +8,18 @@ pub fn build_glb(mesh: &Mesh) -> Result<Vec<u8>> {
 }
 
 pub fn build_glb_with_extras(mesh: &Mesh, extras: Option<Value>) -> Result<Vec<u8>> {
+    build_glb_with_extras_and_batch_ids(mesh, extras, true)
+}
+
+pub fn build_glb_without_batch_ids(mesh: &Mesh, extras: Option<Value>) -> Result<Vec<u8>> {
+    build_glb_with_extras_and_batch_ids(mesh, extras, false)
+}
+
+fn build_glb_with_extras_and_batch_ids(
+    mesh: &Mesh,
+    extras: Option<Value>,
+    include_batch_ids: bool,
+) -> Result<Vec<u8>> {
     if mesh.positions.is_empty() {
         bail!("cannot build GLB for empty mesh");
     }
@@ -41,10 +53,12 @@ pub fn build_glb_with_extras(mesh: &Mesh, extras: Option<Value>) -> Result<Vec<u
     pad4(&mut bin);
 
     let batch_offset = bin.len();
-    for id in &mesh.batch_ids {
-        bin.extend_from_slice(&id.to_le_bytes());
+    if include_batch_ids {
+        for id in &mesh.batch_ids {
+            bin.extend_from_slice(&id.to_le_bytes());
+        }
+        pad4(&mut bin);
     }
-    pad4(&mut bin);
 
     let count = mesh.positions.len();
     let (min, max) = position_min_max(&mesh.positions);
@@ -61,8 +75,7 @@ pub fn build_glb_with_extras(mesh: &Mesh, extras: Option<Value>) -> Result<Vec<u
                 "attributes": {
                     "POSITION": 0,
                     "NORMAL": 1,
-                    "COLOR_0": 2,
-                    "_BATCHID": 3
+                    "COLOR_0": 2
                 },
                 "material": 0,
                 "mode": 4
@@ -80,16 +93,25 @@ pub fn build_glb_with_extras(mesh: &Mesh, extras: Option<Value>) -> Result<Vec<u
         "bufferViews": [
             { "buffer": 0, "byteOffset": position_offset, "byteLength": count * 12, "target": 34962 },
             { "buffer": 0, "byteOffset": normal_offset, "byteLength": count * 12, "target": 34962 },
-            { "buffer": 0, "byteOffset": color_offset, "byteLength": count * 16, "target": 34962 },
-            { "buffer": 0, "byteOffset": batch_offset, "byteLength": count * 2, "target": 34962 }
+            { "buffer": 0, "byteOffset": color_offset, "byteLength": count * 16, "target": 34962 }
         ],
         "accessors": [
             { "bufferView": 0, "byteOffset": 0, "componentType": 5126, "count": count, "type": "VEC3", "min": min, "max": max },
             { "bufferView": 1, "byteOffset": 0, "componentType": 5126, "count": count, "type": "VEC3" },
-            { "bufferView": 2, "byteOffset": 0, "componentType": 5126, "count": count, "type": "VEC4" },
-            { "bufferView": 3, "byteOffset": 0, "componentType": 5123, "count": count, "type": "SCALAR" }
+            { "bufferView": 2, "byteOffset": 0, "componentType": 5126, "count": count, "type": "VEC4" }
         ]
     });
+    if include_batch_ids {
+        json_value["meshes"][0]["primitives"][0]["attributes"]["_BATCHID"] = json!(3);
+        json_value["bufferViews"]
+            .as_array_mut()
+            .expect("bufferViews")
+            .push(json!({ "buffer": 0, "byteOffset": batch_offset, "byteLength": count * 2, "target": 34962 }));
+        json_value["accessors"]
+            .as_array_mut()
+            .expect("accessors")
+            .push(json!({ "bufferView": 3, "byteOffset": 0, "componentType": 5123, "count": count, "type": "SCALAR" }));
+    }
     if let Some(extras) = extras {
         json_value["nodes"][0]["extras"] = extras.clone();
         json_value["meshes"][0]["extras"] = extras;

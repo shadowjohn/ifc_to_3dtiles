@@ -783,6 +783,37 @@
   - QA outlier drilldown 改為挑選 raw bbox diagonal 最大的 source。
   - runtime group 顏色改成 hash-based，不看特定 layer 名稱。
 
+### Phase 2C Hybrid Geometry Fidelity
+
+- preview publish 新增 hybrid geometry decision：
+  - high-confidence surface / linework 且 optional WKT cache 可用時，才走 real geometry pilot。
+  - unknown、annotation、marker、低信心、退化、bbox-only 或 WKT parse fail 一律 fallback proxy。
+- CAD entity inspect schema 先預留 `entity_geometry` WKT cache；現有 DB 沒有 WKT 時不阻塞 publish。
+- proxy 視覺升級：
+  - line proxy 加厚度，長線分段避免過細閃爍。
+  - marker 改成更清楚的 debug cube / axis arms。
+  - tiny / zero-area feature 不硬三角化，保持 diagnostics clean。
+- real geometry pilot：
+  - surface 做簡單 triangulation、degenerate triangle skip、normal recompute。
+  - linework 走厚線 prism。
+  - real geometry 只在不破壞 bbox / diagnostics 時使用。
+- 新增 fidelity outputs：
+  - `publish/geometry_fidelity_report.json`
+  - `publish/geometry_preview/geometry_fidelity_report.json`
+  - `category/source/plain` x `wide/thin` preview variants。
+- `geometry_publish_report.json` 補：
+  - `proxyFeatureCount`
+  - `realGeometryFeatureCount`
+  - `proxyReasonCounts`
+  - `realGeometryReasonCounts`
+  - `skippedDegenerateCount`
+  - `normalFixedCount`
+  - `doubleSidedSurfaceCount`
+  - `materialCategoryCounts`
+  - `semanticClassificationNote`
+- viewer 新增 fidelity stats、line width toggle、material mode toggle；QA bbox、pick overlay、diagnostics overlay 維持原流程。
+- `suggested_unknown_ratio` 已標註為 default rules 的 suggested 分類結果，只作 preview 輔助，不代表正式 BIM classification。
+
 ### RVT Bridge Install Dir Auto Hint
 
 - 使用者執行 `--bridge-assembly "C:\Program Files\Autodesk\Revit 2027"` 時，原本會被當成 bridge DLL 路徑而失敗。

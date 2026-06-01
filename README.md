@@ -404,6 +404,10 @@ Phase 2B 會把 preview semantic classification 改成雙軌：
 
 Phase 2B Guardrail 會在 `tools\verify_index_page.ps1` 內執行 `tools\check_semantic_guardrail.ps1`，掃描 `src/**/*.rs`，禁止 production Rust 出現個案 source/layer 關鍵字。個案語意只能放在 tests、docs 或本機 `config\semantic_rules.local.json`。
 
+Phase 2C 採 hybrid geometry fidelity：高信心 surface / linework 且有 optional WKT cache 時才進 real geometry pilot；低信心、unknown、annotation、marker、退化或 bbox-only feature 仍走 proxy，優先維持 diagnostics 乾淨。preview publish 會輸出 `geometry_fidelity_report.json`，並在 `geometry_publish_report.json` 補 `proxyFeatureCount`、`realGeometryFeatureCount`、`proxyReasonCounts`、`realGeometryReasonCounts`、`normalFixedCount`、`doubleSidedSurfaceCount` 與 `materialCategoryCounts`。
+
+Viewer 會提供 line width 與 material mode 切換，讀取對應的 preview variant：`category/source/plain` 與 `wide/thin`。`suggested_unknown_ratio` 需視為 default rules 的 suggested 分類結果，只作 preview coloring 與人工判讀輔助，不等同正式 BIM classification。
+
 ## Verification
 
 ```powershell

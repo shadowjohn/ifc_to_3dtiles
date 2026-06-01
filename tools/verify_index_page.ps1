@@ -362,6 +362,39 @@ function Get-GeometryTransformDiffSummary {
   }
 }
 
+function Get-GeometryFidelitySummary {
+  param([string]$PublishDir)
+
+  $fidelityPath = Join-Path $PublishDir "geometry_fidelity_report.json"
+  if (-not (Test-Path -LiteralPath $fidelityPath)) {
+    $fidelityPath = Join-Path $PublishDir "geometry_preview\geometry_fidelity_report.json"
+  }
+  if (-not (Test-Path -LiteralPath $fidelityPath)) {
+    return [pscustomobject]@{
+      proxyFeatureCount = 0
+      realGeometryFeatureCount = 0
+      skippedDegenerateCount = 0
+      normalFixedCount = 0
+      doubleSidedSurfaceCount = 0
+      materialCategoryCounts = @{}
+      geometryFidelityReportPresent = $false
+      geometryFidelityReportSource = ""
+    }
+  }
+
+  $doc = Get-Content -LiteralPath $fidelityPath -Raw | ConvertFrom-Json
+  return [pscustomobject]@{
+    proxyFeatureCount = [int]($doc.proxyFeatureCount ?? 0)
+    realGeometryFeatureCount = [int]($doc.realGeometryFeatureCount ?? 0)
+    skippedDegenerateCount = [int]($doc.skippedDegenerateCount ?? 0)
+    normalFixedCount = [int]($doc.normalFixedCount ?? 0)
+    doubleSidedSurfaceCount = [int]($doc.doubleSidedSurfaceCount ?? 0)
+    materialCategoryCounts = $doc.materialCategoryCounts
+    geometryFidelityReportPresent = $true
+    geometryFidelityReportSource = $fidelityPath
+  }
+}
+
 function New-RuntimeQaReport {
   param(
     [string]$PublishDir
@@ -424,7 +457,21 @@ function New-RuntimeQaReport {
     "loadGeometryDiagnosticReport",
     "diagnosticFeatureMatchesToggles",
     "diagnosticSeverityColor",
-    "drawDiagnosticPickBboxCompare"
+    "drawDiagnosticPickBboxCompare",
+    "loadGeometryFidelityReport",
+    "selectedGeometryPreviewVariant",
+    "reloadGeometryPreviewVariant",
+    "lineWidthModeSelect",
+    "materialModeSelect",
+    "proxyFeatureCount",
+    "realGeometryFeatureCount",
+    "semanticClassificationNote",
+    "toolbar-scroll",
+    "panel-collapsed",
+    "detailPanelBody",
+    "setDetailPanel",
+    "togglePanelCollapsed",
+    "data-panel-toggle"
   )
   $missingFunctions = @($requiredFunctions | Where-Object { $publishHtml -notlike "*$_*" })
   if ($missingFunctions.Count -gt 0) {
@@ -438,6 +485,7 @@ function New-RuntimeQaReport {
   $decisionCounts = Get-SourceQaDecisionCounts -PublishDir $PublishDir
   $geometryDiagnosticCounts = Get-GeometryDiagnosticCounts -PublishDir $PublishDir
   $transformDiffSummary = Get-GeometryTransformDiffSummary -PublishDir $PublishDir
+  $geometryFidelitySummary = Get-GeometryFidelitySummary -PublishDir $PublishDir
 
   $report = [pscustomobject]@{
     generatedAt = (Get-Date).ToString("o")
@@ -470,6 +518,14 @@ function New-RuntimeQaReport {
     farAwayFeatureIds = $transformDiffSummary.farAwayFeatureIds
     geometryTransformDiffReportPresent = $transformDiffSummary.geometryTransformDiffReportPresent
     geometryTransformDiffReportSource = $transformDiffSummary.geometryTransformDiffReportSource
+    proxyFeatureCount = $geometryFidelitySummary.proxyFeatureCount
+    realGeometryFeatureCount = $geometryFidelitySummary.realGeometryFeatureCount
+    skippedDegenerateCount = $geometryFidelitySummary.skippedDegenerateCount
+    normalFixedCount = $geometryFidelitySummary.normalFixedCount
+    doubleSidedSurfaceCount = $geometryFidelitySummary.doubleSidedSurfaceCount
+    materialCategoryCounts = $geometryFidelitySummary.materialCategoryCounts
+    geometryFidelityReportPresent = $geometryFidelitySummary.geometryFidelityReportPresent
+    geometryFidelityReportSource = $geometryFidelitySummary.geometryFidelityReportSource
     pass = [bool]$allPass
     ManualChecklist = @(
       "source hover highlight",
@@ -650,6 +706,10 @@ if ($null -ne $runtimeQaReport) {
   Write-Host "  rejectedCount: $($runtimeQaReport.rejectedCount)"
   Write-Host "  needsReviewCount: $($runtimeQaReport.needsReviewCount)"
   Write-Host "  alternativeRouteCount: $($runtimeQaReport.alternativeRouteCount)"
+  Write-Host "  proxyFeatureCount: $($runtimeQaReport.proxyFeatureCount)"
+  Write-Host "  realGeometryFeatureCount: $($runtimeQaReport.realGeometryFeatureCount)"
+  Write-Host "  normalFixedCount: $($runtimeQaReport.normalFixedCount)"
+  Write-Host "  geometryFidelityReportPresent: $($runtimeQaReport.geometryFidelityReportPresent)"
   Write-Host "  sourceQaDecisionSource: $($runtimeQaReport.sourceQaDecisionSource)"
   Write-Host "  ManualChecklist: $($runtimeQaReport.ManualChecklist -join ' / ')"
   if (-not $runtimeQaReport.pass) {

@@ -23,6 +23,7 @@ pub struct CadEntity {
     pub linetype: Option<String>,
     pub entity_handle: Option<String>,
     pub geometry_type: Option<String>,
+    pub geometry_wkt: Option<String>,
     pub vertex_count: u64,
     pub has_z: bool,
     pub bbox: Option<[f64; 6]>,
@@ -47,6 +48,7 @@ impl CadEntity {
             linetype: None,
             entity_handle: None,
             geometry_type: Some(geometry_type.into()),
+            geometry_wkt: None,
             vertex_count,
             has_z,
             bbox: Some(bbox),
@@ -143,6 +145,7 @@ pub fn parse_ogrinfo_entities(source_id: &str, text: &str) -> Vec<CadEntity> {
                 linetype: None,
                 entity_handle: None,
                 geometry_type: None,
+                geometry_wkt: None,
                 vertex_count: 0,
                 has_z: false,
                 bbox: None,
@@ -167,6 +170,7 @@ pub fn parse_ogrinfo_entities(source_id: &str, text: &str) -> Vec<CadEntity> {
             match scan_wkt_coordinates(trimmed) {
                 Ok(scan) => {
                     entity.geometry_type = Some(scan.geometry_type);
+                    entity.geometry_wkt = Some(trimmed.to_string());
                     entity.vertex_count = scan.points.len() as u64;
                     entity.has_z = scan.has_z;
                     entity.bbox = Some(scan.bbox);
@@ -384,6 +388,13 @@ pub fn write_entity_inspect_db(
                 ],
             )?;
         }
+        if let Some(wkt) = &entity.geometry_wkt {
+            tx.execute(
+                "INSERT INTO entity_geometry(source_id, fid, geometry_wkt)
+                 VALUES (?1, ?2, ?3)",
+                params![entity.source_id, entity.fid, wkt],
+            )?;
+        }
         for warning in &entity.warnings {
             tx.execute(
                 "INSERT INTO warnings(source_id, fid, scope, message) VALUES (?1, ?2, 'entity', ?3)",
@@ -426,6 +437,12 @@ fn create_schema(conn: &Connection) -> Result<()> {
           max_x REAL NOT NULL,
           max_y REAL NOT NULL,
           max_z REAL NOT NULL,
+          PRIMARY KEY (source_id, fid)
+        );
+        CREATE TABLE IF NOT EXISTS entity_geometry (
+          source_id TEXT NOT NULL,
+          fid INTEGER NOT NULL,
+          geometry_wkt TEXT NOT NULL,
           PRIMARY KEY (source_id, fid)
         );
         CREATE TABLE IF NOT EXISTS source_stats (
