@@ -1318,3 +1318,24 @@
   - 新增 `cesium_template_disables_dynamic_environment_maps_without_disabling_lighting`，鎖住關閉 dynamic environment map 且保留 lighting 的 template 行為。
   - Browser 重整 `edges=0` 與 `edges=1` 後拖曳 / zoom，status 維持 `Loaded: tileset.json`，console 無新 error/warn。
   - 已同步修正後的 `index.html` 到 `out\CJ02-金門大橋_F03_20260529test`。
+
+### 2026-06-01 金門橋 Viewer showcase / cleanAll / 水波修正
+
+- 使用者提供 `CJ02-金門大橋_F03_20260529test2.ifc`，同事表示可能匯入更多路面材質；本次重新調查後確認：
+  - `test2.ifc` 仍沒有 `IFCSURFACETEXTURE`、`IFCIMAGETEXTURE`、`IFCTEXTURECOORDINATE` 或影像路徑。
+  - 兩份金門橋 IFC 都是 4 個 material、3 個 surface style、3 個 `IFCCOLOURRGB`、6 個 product、160 個 `IFCFACETEDBREP`。
+  - 橋面 `預設新材料` 已可作為材料 metadata 顯示，但不是影像貼圖；泊油與標線若要更明顯，只能做可關閉的展示輔助。
+- `out/html_template/config.js` 新增：
+  - `displayPreset: "default" | "autodesk" | "showcase"`。
+  - `cleanEdgeRenderer: "jsonPolyline"`，cleanAll 預設改走 `mesh_diagnostic_report.json` + `clean_edges/*.json` 的預先計算邊線。
+  - `waterPreset: "off" | "subtle" | "showcase"`。
+  - `roadSurfaceFallback` / `roadLineFallback`，明確標示為 visual aid，不污染原始 BIM metadata / GLB / B3DM。
+- `out/html_template/index.html` 更新：
+  - 新增 `展示美化` preset，會開啟乾淨邊線、水波、路面輔助與標線輔助。
+  - cleanAll 不再依賴 glTF `LINES` 的 1px 線寬；預設改用 export-time JSON clean edge 以 Cesium `PolylineCollection` 顯示，保留 GLB overlay 作 fallback。
+  - 修正初始 zoom / camera moving 後 `cleanEdgeCameraHidden` 可能卡住的問題；pointer cancel / idle 後會恢復 clean edge。
+  - 新增 `路面輔助`、`標線輔助` UI toggle；用 `ifc_info.json` 推估橋面主軸，疊加泊油色 corridor 與車道線 polyline。
+  - 水面高度改由 `ifc_info.json` / 海平面推估，`showcase` 水波提高 specular、振幅與動畫速度，但保持半透明以避免遮住橋。
+- 已同步 `index.html` / `config.js` 到 `out\CJ02-金門大橋_F03_20260529test` 供 IIS / localhost 驗證。
+- 測試：
+  - 新增 `cesium_template_exposes_showcase_visual_aids_and_json_clean_edges`，先紅燈確認缺少 showcase / visual aid / JSON clean edge 入口，再補實作轉綠。
