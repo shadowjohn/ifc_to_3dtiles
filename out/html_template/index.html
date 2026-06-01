@@ -921,24 +921,28 @@
         displayPreset: initialDisplayPreset,
         materialMode: initialMaterialMode,
         edgeMode: initialEdgeMode,
-        edgeScope: initialDisplayPreset === "autodesk" ? "all" : initialEdgeScope,
+        edgeScope: (initialDisplayPreset === "autodesk" || initialDisplayPreset === "showcase") ? "all" : initialEdgeScope,
         cleanEdgeRenderer: initialCleanEdgeRenderer,
         edgesEnabled: initialEdgesEnabled,
         cleanEdgeUrl,
-        edgeColor: initialDisplayPreset === "autodesk" ? AUTODESK_EDGE_COLOR : configuredEdgeColor,
-        edgeOpacity: configuredEdgeOpacity,
-        edgeWidth: initialDisplayPreset === "autodesk" ? AUTODESK_EDGE_WIDTH : configuredEdgeWidth,
+        edgeColor: initialDisplayPreset === "autodesk"
+          ? AUTODESK_EDGE_COLOR
+          : (initialDisplayPreset === "showcase" ? SHOWCASE_EDGE_COLOR : configuredEdgeColor),
+        edgeOpacity: initialDisplayPreset === "showcase" ? 0.72 : configuredEdgeOpacity,
+        edgeWidth: initialDisplayPreset === "autodesk"
+          ? AUTODESK_EDGE_WIDTH
+          : (initialDisplayPreset === "showcase" ? 1.3 : configuredEdgeWidth),
         edgeHideWhileMoving,
         edgeIdleDelayMs,
         configuredMaterialMode,
         configuredEdgeColor,
         configuredEdgeOpacity,
         configuredEdgeWidth,
-        atmosphereEnabled: initialAtmosphere,
-        sunEnabled: initialSun,
-        shadowEnabled: initialShadow,
-        waterPreset: initialWaterPreset,
-        waterEnabled: initialWater || initialWaterPreset !== "off",
+        atmosphereEnabled: initialDisplayPreset === "showcase" ? true : initialAtmosphere,
+        sunEnabled: initialDisplayPreset === "showcase" ? true : initialSun,
+        shadowEnabled: initialDisplayPreset === "showcase" ? false : initialShadow,
+        waterPreset: initialDisplayPreset === "showcase" ? SHOWCASE_WATER_PRESET : initialWaterPreset,
+        waterEnabled: initialDisplayPreset === "showcase" ? true : (initialWater || initialWaterPreset !== "off"),
         roadSurfaceFallbackMode: initialDisplayPreset === "showcase" ? ROAD_FALLBACK_MODE_AUTO : initialRoadSurfaceFallback,
         roadLineFallbackMode: initialDisplayPreset === "showcase" ? ROAD_FALLBACK_MODE_AUTO : initialRoadLineFallback,
         timeMinutes: initialTimeMinutes,
@@ -1293,9 +1297,7 @@
 
         waterToggle.addEventListener("change", function () {
           appState.waterEnabled = waterToggle.checked;
-          appState.waterPreset = waterToggle.checked
-            ? normalizeWaterPreset(appState.waterPreset, "showcase")
-            : "off";
+          appState.waterPreset = waterToggle.checked ? "showcase" : "off";
           applyEnvironmentToggles();
         });
 
@@ -3641,6 +3643,7 @@
         }
 
         appState.cleanEdgeCollection = viewer.scene.primitives.add(collection);
+        window.cleanEdgeCollection = appState.cleanEdgeCollection;
         appState.cleanEdgeCollection.show = shouldShowCleanEdgeOverlayNow();
         viewer.scene.requestRender();
       }
@@ -3666,6 +3669,7 @@
           console.warn("clean edge overlay cleanup failed", error);
         }
         appState.cleanEdgeCollection = null;
+        window.cleanEdgeCollection = null;
       }
 
       function hideCleanEdgeOverlayModel() {
@@ -4439,7 +4443,10 @@
           shadow: ["shadow"],
           water: ["water"],
           waterPreset: ["waterPreset", "water-preset"],
+          waterHeight: ["waterHeight", "water-height"],
           roadSurfaceFallback: ["roadSurfaceFallback", "road-surface-fallback", "roadSurface", "road-surface"],
+          roadSurfaceHeight: ["roadSurfaceHeight", "road-surface-height"],
+          roadSurfaceWidth: ["roadSurfaceWidth", "road-surface-width"],
           roadLineFallback: ["roadLineFallback", "road-line-fallback", "roadLines", "road-lines"],
           time: ["time", "timeOfDay", "time-of-day"],
           closeViewDepthGuard: ["closeViewDepthGuard", "close-view-depth-guard", "depthGuard", "depth-guard"],
@@ -4760,7 +4767,7 @@
           const minHeight = Number(coordinateInfo && coordinateInfo.wgs84_bounds_min && coordinateInfo.wgs84_bounds_min.height);
           const maxHeight = Number(coordinateInfo && coordinateInfo.wgs84_bounds_max && coordinateInfo.wgs84_bounds_max.height);
           if (!Number.isFinite(minHeight) || !Number.isFinite(maxHeight)) {
-            return { hasIfcInfo: true, needsUnderground: false };
+            return { hasIfcInfo: true, needsUnderground: false, info: info };
           }
           return { hasIfcInfo: true, needsUnderground: minHeight < -0.5, info: info };
         } catch (error) {
