@@ -1075,3 +1075,246 @@
   - 對載入的 tile material 套用 `envMapIntensity`、roughness 上限與輕微 metalness，提升既有濕痕/玻璃高光。
   - 新增 camera fill light，讓瀏覽角度改變時亮度更穩。
 - 驗證時曾抓到 Cesium `CustomShader` fragment compile error：`u_reflectionBoost` / `u_reflectionRoughness` 在 display boost shader 被引用但未宣告；已補齊 uniforms 後重測載入正常。
+
+### 2026-06-01 金門大橋 IFC surface rendering 材質色
+
+- 使用者提供 `CJ02-金門大橋_F03_20260529test.ifc`，Autodesk Viewer 可看到材質/樣式，但本工具輸出的 GLB 近似 fallback 灰白。
+- 調查確認 IFC 內有 `IFCCOLOURRGB` / `IFCSURFACESTYLERENDERING` / `IFCSURFACESTYLE` / `IFCSTYLEDITEM`；舊版 `conversion_report.json` 顯示 `style_item_count: 0` 且警告 `4 features 使用 fallback 顏色`。
+- 根因：`StyleTable::from_index` 只解析 `IFCSURFACESTYLESHADING`，沒有解析同樣常見的 `IFCSURFACESTYLERENDERING`，導致 Autodesk 能讀到的 item-level style 在本工具中被漏掉。
+- 修正：
+  - `src\model.rs` 將 `IFCSURFACESTYLESHADING` 與 `IFCSURFACESTYLERENDERING` 都納入 style color lookup。
+  - `tests\core.rs` 新增 `style_table_resolves_ifc_surface_style_rendering_rgb`，用最小 IFC 片段覆蓋 rendering style chain。
+- 驗證：
+  - 先看見新測試在修正前失敗：`color_for_item(99)` 為 `None`。
+  - 修正後 `cargo test --test core`：34 passed。
+  - 使用 release 版重轉 `CJ02-金門大橋_F03_20260529test.ifc` 到 `out\CJ02-金門大橋_F03_20260529test`，新 `conversion_report.json` 顯示 `style_item_count: 204`、`warnings: []`。
+  - 輸出的 flat GLB primitive 含 `COLOR_0`，metadata 內有 3 組 IFC style 色：`0.7529`、`0.4706`、`0.0` 灰階色。
+
+### 2026-06-01 Cesium skybox 導致橋梁 viewer 偏暗
+
+- 使用者回報金門大橋 Cesium viewer 整體超暗，截圖顯示 `sketchfab` preset 下太陽 / 大氣 / 陰影 / 水波皆關閉，但背景仍露出黑色星空。
+- 根因：`index.html` 使用 `skyBox: undefined` 以保留 Cesium 預設 scene 物件，但這不會關閉預設星空；當大氣關閉時，星空會蓋過我們設定的淺灰 `scene.backgroundColor`，造成橋梁灰階 IFC 在視覺上變暗。
+- 修正：`out\html_template\index.html` 在套用 Cesium visual preset 與環境切換時明確執行 `viewer.scene.skyBox.show = false`，讓大氣關閉時顯示淺灰背景，避免落回黑色宇宙背景。
+- 已同步修到目前輸出資料夾 `out\CJ02-金門大橋_F03_20260529test\index.html`，方便直接重新整理檢查。
+- 後續用 browser 實測確認黑色 skybox 消失，但橋梁仍像被半透明水面/地球蓋住；檢查 `ifc_info.json` 發現 WGS84 高程範圍約 `-51m` 到 `78m`，而 `underground: "auto"` 原本只對 GLB 輸出自動開 `透地 ON`。
+- 修正：Cesium template 會讀 `ifc_info.json.coordinate_info.wgs84_bounds_min.height`；若低於 `-0.5m` 且 `underground` 為 `auto`，自動開啟 `透地 ON`，避免跨海橋、基礎或地下段被地球/水面深度遮住。
+
+### 2026-06-01 Cesium 晴天展示 preset
+
+- 使用者覺得金門大橋預設畫面像陰天、偏沉，希望使用者一開頁面就有清晰、舒服、大晴天的觀感。
+- `out\html_template\config.js` 的 Cesium 區塊改成晴天展示預設：
+  - `visualPreset: "sunny"`、`sun: true`、`atmosphere: true`、`shadow: false`、`water: false`、`time: "12:00"`。
+  - 背景 / globe base 改為淡晴天藍 `#c8f2ff` / `#f2fbff`。
+  - 光照改為 `lightIntensity: 5.2`、`modelLightBoost: 1.55`、`ambientFill: 0.22`、`toneMapping: "pbrNeutral"`、`displayBrightness: 0.06`、`displayContrast: 1.08`，提高可讀性但不改 tiles/glb 材質本體。
+- `index.html` 支援 `sunny` / `daylight` / `clear-day` visual preset 名稱。
+- 水波材質調淡：降低透明水面 alpha、振幅與高光，避免開啟水波時整個畫面被濁藍層壓暗。
+- 三個 viewer HTML (`index.html` / `index_three.html` / `index_maplibre_three.html`) 改為用頁面 `?v=` 載入 `config.js?v=...`，避免使用者改完 `config.js` 後瀏覽器仍吃快取舊設定。
+- 已同步改到目前輸出資料夾 `out\CJ02-金門大橋_F03_20260529test`；browser DOM snapshot 驗證預設為 `透地 ON`、`太陽 checked`、`大氣 checked`、`陰影 unchecked`、`水波 unchecked`、時間 `12:00`。
+
+### 2026-06-01 Cesium 選取樣式改淡藍
+
+- 使用者回報點選模型後整片土黃/黃綠高亮太強烈，希望改成微微半透明與藍色邊緣框線。
+- `out\html_template\index.html` 的 selected overlay style 從 `color('#fef08a', 1.0)` 改成 `color('#38bdf8', 0.15)`。
+- 新增 Cesium silhouette/edge-detection selection outline：使用 `PostProcessStageLibrary.createEdgeDetectionStage()`，外框色 `#38bdf8`，選取時綁到 selected overlay tileset，清除選取時移除 target。
+- 已同步改到目前輸出資料夾 `out\CJ02-金門大橋_F03_20260529test\index.html`。
+- 使用者後續希望「本體不要淡藍半透明，只用選取輪廓，輪廓線藍色 2px」。
+- 調整後一般點選時不再隱藏主 tileset 的被選 feature，也不顯示 selected overlay；原本材質完整保留，只把 silhouette target 綁到被點選的原始 feature。
+- selected overlay 僅在 `爆炸` 或 `移出` 值大於 0 時顯示，避免普通選取產生半透明色塊。
+- 輪廓 `edgeStage.uniforms.length` 從 `0.012` 調為 `0.02`，視覺上更接近 2px 藍色外框。
+
+### 2026-06-01 Cesium IFC 報表 404 與選取 zoom crash
+
+- 使用者回報 IFC viewer console 出現 `glb_3dtiles_report.json 404`，且點選模型後再滾輪 zoom-in 偶發 `TypeError: Cannot read properties of undefined (reading 'destroy')` 導致 Cesium 停止 render。
+- 根因判斷：
+  - IFC 輸出有 `ifc_info.json`，不一定會有 GLB 專用的 `glb_3dtiles_report.json`；原本載入順序先探測 GLB report，所以 IFC 頁面會多打一個 404。
+  - 前一版使用 Cesium post-process silhouette，`edgeStage.selected` 綁定 picked `Cesium3DTileFeature`；3D Tiles 在拉近/換 tile 時 feature 生命週期可能被回收，容易讓 post-process 在後續 render/pickPosition 階段碰到已失效物件。
+- 修正：
+  - `index.html` 改為先讀 `ifc_info.json`；若確認為 IFC 輸出，就不再探測 `glb_3dtiles_report.json`。
+  - 移除 `PostProcessStageLibrary.createEdgeDetectionStage()` / `createSilhouetteStage()` 選取外框。
+  - 一般選取改用第二份 selected overlay tileset，只顯示被選 feature 的藍色 debug wireframe，主模型本體保留原材質、不套淡藍半透明。
+  - 爆炸/移出時仍使用 selected overlay 的淡藍半透明實體，讓分離操作可讀。
+- 已同步改到目前輸出資料夾 `out\CJ02-金門大橋_F03_20260529test\index.html`，方便直接重新整理驗證。
+
+### 2026-06-01 金門大橋 Autodesk Viewer / Cesium 切割線落差調查
+
+- 使用者對照 Autodesk Viewer 與本工具 Cesium viewer，懷疑 IFC -> Mesh 過程過度三角化，尤其橋塔表面在 Cesium 選取線框下出現大量不規則三角線。
+- 調查確認本工具不是 IfcOpenShell pipeline，而是 Rust 直接解析 IFC STEP / BREP：
+  - `IFCMAPPEDITEM -> IFCSHAPEREPRESENTATION(... 'Brep', ...) -> IFCFACETEDBREP`。
+  - `mesh_shell()` 對 `IFCFACE` 的 outer `IFCPOLYLOOP` 做 fan triangulation。
+- 針對 `CJ02-金門大橋_F03_20260529test.ifc` 橋塔兩個 representation 做 quick mesh report：
+  - TYPE 23：74 個 BREP item、58,694 個 IFC face、64,544 個 fan triangles；其中 57,387 個 IFC face 本身已是三角形。
+  - TYPE 24：71 個 BREP item、56,679 個 IFC face、62,188 個 fan triangles；其中 55,352 個 IFC face 本身已是三角形。
+  - fan triangulation 只約 1.10 倍，不是主要爆量來源；大量三角面已存在於 IFC faceted BREP。
+- 線框落差的主要原因更像 viewer edge policy：
+  - Cesium selected overlay 目前用 `debugWireframe`，會畫所有 triangle edge。TYPE 23 約 193,632 條 triangle edge。
+  - 若用「共平面 shared edge 隱藏、只保留 crease edge」估算，TYPE 23 只需約 24,902 條乾淨 edge，debug wireframe 約是乾淨 edge 的 7.8 倍。
+  - Autodesk Viewer 畫面看起來更像「crease / boundary edge overlay」，不是 raw triangle wireframe。
+- 後續更接近 Autodesk Viewer 的方向：不要把 selected overlay 當 triangle wireframe；改做 mesh diagnostic report + crease edge overlay（角度閾值保留硬邊、共平面內部邊隱藏），必要時再評估 coplanar merge / quad recovery。
+
+### 2026-06-01 Mesh Diagnostic Report + Clean Edge Overlay
+
+- 依使用者確認的下一步，先做診斷與選取顯示，不改 GLB mesh geometry、vertex、triangle，也不改原始 IFC 幾何。
+- 轉檔端新增 `mesh_diagnostic_report.json`：
+  - 每個 product 記錄 `ifc_step_id`、name、IFC type、representation type、triangle count、unique edge count、boundary / crease / coplanar shared / item boundary / product boundary edge count、material/color count。
+  - 另列 top triangle-heavy products，方便快速找出被三角化最多的物件。
+- 轉檔端新增 `clean_edges/edges_<ifc_step_id>.json`：
+  - 隱藏共平面 shared edge。
+  - 保留 boundary edge、角度突變 crease edge（目前 25 度）、item/product boundary edge。
+  - 供 viewer 畫選取 overlay 使用，與 GLB 本體分離。
+- `out\html_template\index.html` 新增選取邊線模式：
+  - `none`
+  - `clean`（預設）
+  - `allTriangles`（debug only）
+- Cesium 一般選取不再預設使用 selected overlay 的 `debugWireframe`；`clean` 模式改以 `PolylineCollection` 畫 `clean_edges` 的藍色 2px 邊線。
+- `allTriangles` 模式保留 Cesium `debugWireframe`，只作為診斷比較用。
+- 已用 release 版重轉 `CJ02-金門大橋_F03_20260529test.ifc` 到 `out\CJ02-金門大橋_F03_20260529test`，並同步新版 `index.html` / `config.js`。
+- 目前金門橋診斷結果：
+  - product count：4。
+  - triangle count：167,852。
+  - all triangle edge count：503,556。
+  - unique edge count：251,630。
+  - clean edge count：26,838。
+  - coplanar shared edge count：224,792。
+  - 代表 clean overlay 約只剩 raw triangle edge 的 5.3%，能明顯降低橋塔選取時的雜亂三角線。
+- 驗證：
+  - `cargo test --test core`：35 passed。
+  - Browser 實測目前輸出頁面預設 `edgeMode=clean`，可切到 `All Triangles (debug)` 再切回 `Clean`，無 console error。
+  - Browser 實測點選 TYPE 23 橋塔後滾輪 zoom-in / zoom-out，無 Cesium render error panel、無 console error。
+
+### 2026-06-01 Autodesk-like preset 最小可用版
+
+- 依使用者限制，本輪只改前端展示設定 / config / UI，不改轉檔端、不改 smooth angle、不做 mesh simplification，也不重構 viewer 架構。
+- 已確認 clean edge 入口存在：`showCleanEdgeOverlayForFeature()`、`renderCleanEdgeOverlay()`、`setEdgeMode()`。
+- `out\html_template\config.js` 新增：
+  - `displayPreset: "default"`，可切 `default | autodesk`。
+  - `edgeScope: "selected"`，可切 `selected | all`。
+  - `edgeColor`、`edgeWidth`，預設仍維持亮藍 2px。
+- `out\html_template\index.html` 新增 UI：
+  - 「展示」：原始模式 / Autodesk-like。
+  - 「邊線」：無 / cleanSelected / cleanAll / All Triangles(debug)。
+- Autodesk-like preset 行為：
+  - 材質切到 `Autodesk 灰階`，以中性灰 clay material 壓過原本顏色。
+  - clean edge 改深灰 `#4b5563`、線寬 1px。
+  - 預設切到 cleanAll；仍讀 `clean_edges/*.json`，所以隱藏三角面內線，只保留 boundary / crease / item/product boundary。
+  - `All Triangles(debug)` 仍需手動切換，Autodesk-like 不會自動打開 triangle debug wireframe。
+- 已同步新版 `index.html` / `config.js` 到 `out\CJ02-金門大橋_F03_20260529test`。
+- Browser 驗證：
+  - 預設載入仍是 `displayPreset=default`、`material=original`、`edge=cleanSelected`。
+  - 切到 Autodesk-like 後變成 `displayPreset=autodesk`、`material=autodesk`、`edge=cleanAll`。
+  - cleanSelected / cleanAll / allTriangles(debug) 都可切換，無 Cesium error panel、無 console error。
+
+### 2026-06-01 Autodesk-like preset 黑底修正
+
+- 使用者回報 Autodesk-like 畫面仍不像 Autodesk Viewer，洞口後方顯示黑底，導致橋塔拱洞視覺更像三角形。
+- 根因：Autodesk-like 雖然隱藏 globe / water，但仍未強制關閉 Cesium skyAtmosphere / sun / moon；隱藏 globe 後背景露出黑色渲染底，不是 Autodesk Viewer 的淺灰 studio 背景。
+- 修正：
+  - `applyDisplayPresetVisuals()` 在 Autodesk-like 模式強制關閉 skyBox、skyAtmosphere、sun、moon、globe、water。
+  - Autodesk-like 背景固定為淺灰白 `#eef3f6`。
+  - default 模式仍走原本 sky / globe / water / map 行為。
+- 已同步新版 `index.html` 到 `out\CJ02-金門大橋_F03_20260529test`。
+
+### 2026-06-01 IFC 凹形 polyloop 三角化修正
+
+- 使用者指出金門橋橋塔拱洞仍不像 Autodesk Viewer，懷疑不是 viewer 顯示，而是轉檔時幾何已錯。
+- 重新檢查 `CJ02-金門大橋_F03_20260529test_flat.glb` 的 TYPE 23 橋塔，確認拱洞區域存在大量跨洞的大三角形：
+  - 修正前，橋塔拱洞 bbox 內有 144 個大面積 XZ 投影三角形。
+  - 多個三角形共用同一個起點一路扇形展開，證實是 `mesh_shell()` 對 `IFCFACE` outer `IFCPOLYLOOP` 做 fan triangulation，遇到凹形輪廓時把洞補掉。
+- 新增 TDD 測試 `concave_polyloop_does_not_emit_triangles_across_opening`：
+  - 建立一個 U 形凹形 `IFCPOLYLOOP`。
+  - 舊 fan triangulation 會產生跨過開口的三角形，測試先失敗。
+- 修正 `src\geometry.rs`：
+  - 凸形 polyloop 仍沿用原本 fan triangulation，避免不必要改動。
+  - 凹形 polyloop 改用平面投影 + ear clipping triangulation。
+  - 只改 IFC face 三角化，不做 mesh simplification、不改原始 IFC、不改 GLB vertex/triangle 之外的 viewer overlay 邏輯。
+- 驗證：
+  - `cargo test`：全部通過。
+  - release 版重轉 `CJ02-金門大橋_F03_20260529test.ifc`。
+  - 修正後同一橋塔拱洞 bbox 內大面積 XZ 投影三角形數量變成 0。
+  - 新輸出已同步 `out\html_template` 的 `index.html` / `config.js` / three viewer 到 `out\CJ02-金門大橋_F03_20260529test`。
+
+### 2026-06-01 金門橋橋面標線 / 面層缺漏調查與修正
+
+- 使用者回報同事表示橋面有泊油路面與畫線，但目前轉出模型看起來缺少。
+- 先查 IFC 原始資料：
+  - `IFCIMAGETEXTURE`、`IFCSURFACESTYLEWITHTEXTURES`、`IFCTEXTURECOORDINATE`、`TEXTURE`、`IMAGE` 數量皆為 0。
+  - 代表這份 `CJ02-金門大橋_F03_20260529test.ifc` 沒有帶 bitmap 貼圖；工具無法從 IFC 還原不存在的 asphalt texture。
+  - IFC 內只有 3 組 `IFCCOLOURRGB` / 3 組 surface style，橋面主體 `第十單元_橋台節塊` 只有單一灰色 surface color。
+- 進一步查到兩個橋面附近物件原本被跳過：
+  - `一般模型 42`：`IFCEXTRUDEDAREASOLID:IFCARBITRARYPROFILEDEFWITHVOIDS`
+  - `一般模型 43`：`IFCEXTRUDEDAREASOLID:IFCARBITRARYPROFILEDEFWITHVOIDS`
+  - 這兩個可能是同事畫的薄面 / 標線類幾何，但舊版只支援 circle profile swept solid，因此未轉出。
+- 新增支援：
+  - `IFCARBITRARYCLOSEDPROFILEDEF`
+  - `IFCARBITRARYPROFILEDEFWITHVOIDS`
+  - 支援 `IFCPOLYLINE` 外框與 holes，使用 hole bridge + ear clipping 做 cap，並建立外框 / 洞壁側面。
+- 測試：
+  - 新增 `arbitrary_profile_with_voids_extrusion_generates_mesh`，先確認舊版會跳過，修正後會產生含洞 cap 與側面 mesh。
+  - 更新 unsupported fixture，避免已支援的 arbitrary profile 繼續被當作 unsupported。
+  - `cargo test`：全部通過。
+- 已用 release 版重轉 `CJ02-金門大橋_F03_20260529test.ifc`：
+  - `unsupported_geometry_report.json`：`feature_count` 由 4 變 6，`unsupported_items` 變空。
+  - `ifc_geometry_items.csv` 中 `一般模型 42/43` 已標示 supported true。
+  - Browser 驗證項目列表顯示 `6 組 / 6 件`，包含 `一般模型 42`、`一般模型 43`，無 console error。
+- 注意：Autodesk-like preset 會把材質壓成灰階 clay 顯示；若要檢查來源顏色，需切回「原始模式 / 原始材質」。但這份 IFC 本身仍沒有影像貼圖資料。
+
+### 2026-06-01 Export-time Clean Edge Overlay
+
+- 使用者要求 clean edge 不再由 Cesium runtime 即時計算 cleanAll，而是在轉檔階段預先分析 mesh edge 並輸出 overlay。
+- Rust 轉檔端新增：
+  - `EdgeDiagnosticOptions`，預設 crease angle 改為 30 度、短邊過濾 `min_edge_length = 0.01`。
+  - edge 分類新增 material boundary；不同材質 / 顏色交界會保留。
+  - `mesh_diagnostic_report.json` 補上 candidate edge、material boundary、removed short edge 等統計。
+  - 轉檔時額外輸出 `clean_edges.glb`，使用 glTF `LINES`，不改動原本 GLB / B3DM mesh geometry。
+  - 新增 `export_report.json`，記錄 clean edge overlay 的 source triangle、candidate、boundary、crease、coplanar removed、short removed 等統計。
+- Viewer template 更新：
+  - `config.js` 預設 `edges: true`、`cleanEdgeUrl: "clean_edges.glb"`、`edgeScope: "all"`、`edgeColor: "#000000"`、`edgeOpacity: 0.65`、`edgeWidth: 1`。
+  - `index.html` 的 cleanAll 改載入 `clean_edges.glb`；不再抓全部 `clean_edges/*.json` 組 runtime polyline。
+  - 保留 cleanSelected 讀單一 product edge JSON，debug mode 才使用 allTriangles。
+  - 新增邊線透明度 slider，預設 65%。
+  - camera moving 時暫時隱藏 clean edge，idle 300ms 後恢復。
+  - 支援 URL `?edges=1` / `?edges=0`，`edges=0` 會讓 UI 預設為無邊線且不載入 `clean_edges.glb`。
+- 實測重轉 `CJ02-金門大橋_F03_20260529test.ifc`：
+  - `clean_edges.glb` 大小約 614 KB。
+  - `export_report.json`：source triangles 168,886；candidate edges 252,692；clean edges 25,540；removed coplanar edges 226,733；removed short edges 419。
+- 驗證：
+  - `cargo test`：全部通過。
+  - Browser 檢查 `edges=1` 載入 `clean_edges.glb`；UI 預設 cleanAll、opacity 65%。
+  - Browser 檢查 `edges=0` 未載入 `clean_edges.glb`，UI 為 none，無 console error。
+
+### 2026-06-01 IFC material association metadata 修正
+
+- 使用者回報 Autodesk Viewer 在橋面物件可看到 `Materials: 預設新材料`，但本工具轉出的 viewer 屬性面板沒有。
+- 根因確認：
+  - 該值不是 Pset，而是標準 IFC material association。
+  - 金門橋 IFC 內有 `IFCRELASSOCIATESMATERIAL(...,(#519967,#519981),#519974)`。
+  - `#519974=IFCMATERIALLIST((#519968,#519969))`，其中 `#519969=IFCMATERIAL('預設新材料')`。
+  - 舊版只輸出 `style_id/color_rgba/psets_json`，沒有解析 `IFCRELASSOCIATESMATERIAL`。
+- 修正：
+  - `src/convert.rs` 新增解析 `IFCRELASSOCIATESMATERIAL`、`IFCMATERIAL`、`IFCMATERIALLIST` 及其他 `IFCMATERIAL*` 容器。
+  - 支援從 product 直接關聯或 type 關聯取得材料名稱。
+  - metadata / GLB extras / B3DM batch table 新增：
+    - `materials`：逗號串接的人類可讀材料名稱。
+    - `material_names`：材料名稱陣列。
+  - 過濾 `<Unnamed>`，避免 Autodesk 不顯示的匿名材料污染屬性。
+- 測試：
+  - 更新 `revit_like_ifc_wall_converts_to_flat_and_smooth_glb_with_metadata`，先讓缺 `materials` 的舊行為紅燈，再補實作轉綠。
+  - `cargo test`：全部通過。
+- 實測重轉 `CJ02-金門大橋_F03_20260529test.ifc`：
+  - `metadata.json` 中 `ifc_step_id=519981` 已出現 `materials: "預設新材料"`、`material_names: ["預設新材料"]`。
+  - `tiles/tile_0004.b3dm` / `tiles/tile_0005.b3dm` batch table 也已包含相同材料欄位，viewer 點選物件後可顯示。
+
+### 2026-06-01 Cesium renderError `destroy` crash 修正
+
+- 使用者回報 `edges=0` 時仍很容易出現 `TypeError: Cannot read properties of undefined (reading 'destroy')`，Cesium render loop 停止。
+- 系統化追查後確認 stack 對到 Cesium 1.141 的 `DynamicEnvironmentMapManager`，不是 `clean_edges.glb` 本身：
+  - Cesium 在 `environmentMap / backgroundColor / atmosphere dynamicLighting` 改變時會 reset dynamic environment map。
+  - 本 viewer 最近加入晴天光影、背景色、HDR、tonemapper、IBL 與 Autodesk-like 切換，會提高該 async compute queue race 的機率。
+- 最小修正：
+  - `out/html_template/index.html` 對所有 `Cesium3DTileset.fromUrl` 加上 `environmentMapOptions: { enabled: false }`。
+  - 載入 main / selected / highlight tileset 後呼叫 `disableDynamicEnvironmentMap(tileset)`，保險關閉 `environmentMapManager.enabled`。
+  - `clean_edges.glb` 的 `Cesium.Model.fromGltfAsync` 也加同樣 option，避免 edge overlay 觸發同一路徑。
+  - 保留 HDR、tonemapper、`imageBasedLightingFactor`、`lightColor`、PBR custom shader，不用關掉整體材質亮度來避錯。
+- 測試與驗證：
+  - 新增 `cesium_template_disables_dynamic_environment_maps_without_disabling_lighting`，鎖住關閉 dynamic environment map 且保留 lighting 的 template 行為。
+  - Browser 重整 `edges=0` 與 `edges=1` 後拖曳 / zoom，status 維持 `Loaded: tileset.json`，console 無新 error/warn。
+  - 已同步修正後的 `index.html` 到 `out\CJ02-金門大橋_F03_20260529test`。

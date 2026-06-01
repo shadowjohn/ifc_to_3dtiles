@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -12,8 +12,9 @@ use serde_json::{Map, Value, json};
 use crate::{
     b3dm, crs,
     geometry::{
-        Bounds, Mat4, Mesh, MeshBuildOptions, Vec3, axis2_placement_3d, cartesian_operator_3d,
-        local_placement_matrix, mesh_extruded_area_solid, mesh_faceted_brep,
+        Bounds, CleanEdgeSegment, EdgeDiagnosticOptions, Mat4, Mesh, MeshBuildOptions, Vec3,
+        axis2_placement_3d, cartesian_operator_3d, local_placement_matrix,
+        mesh_extruded_area_solid, mesh_faceted_brep,
     },
     glb,
     ifc_info::{
@@ -30,6 +31,14 @@ use crate::{
 
 type PsetValues = Map<String, Value>;
 type PsetsByObject = HashMap<u32, Vec<(String, PsetValues)>>;
+const MESH_DIAGNOSTIC_CREASE_ANGLE_DEG: f64 = 30.0;
+const MESH_DIAGNOSTIC_EDGE_TOLERANCE: f64 = 1e-6;
+const MESH_DIAGNOSTIC_MIN_EDGE_LENGTH: f64 = 0.01;
+const CLEAN_EDGE_GLB_FILE: &str = "clean_edges.glb";
+const CLEAN_EDGE_COLOR_HEX: &str = "#000000";
+const CLEAN_EDGE_COLOR_RGBA: [f64; 4] = [0.0, 0.0, 0.0, 0.65];
+const CLEAN_EDGE_WIDTH_PX: u32 = 1;
+const TOP_TRIANGLE_HEAVY_PRODUCT_COUNT: usize = 10;
 
 #[derive(Debug, Clone)]
 pub struct ConvertOptions {
@@ -73,6 +82,8 @@ pub struct FeatureMetadata {
     pub building: String,
     pub storey: String,
     pub group_names: Vec<String>,
+    pub materials: String,
+    pub material_names: Vec<String>,
     pub style_id: String,
     pub color_rgba: [f32; 4],
     pub psets_json: String,
@@ -99,6 +110,7 @@ pub struct ConversionReport {
 #[derive(Debug, Clone)]
 struct Feature {
     metadata: FeatureMetadata,
+    representation_types: BTreeMap<String, usize>,
     mesh: Mesh,
     unsupported_items: BTreeMap<String, usize>,
 }
@@ -127,6 +139,7 @@ struct MeshResolve {
     mesh: Mesh,
     first_style_id: Option<u32>,
     first_color: Option<[f32; 4]>,
+    representation_types: BTreeMap<String, usize>,
     stats: ResolveStats,
 }
 
@@ -137,6 +150,8 @@ struct ModelContext {
     parent_by_child: HashMap<u32, u32>,
     names: HashMap<u32, String>,
     types: HashMap<u32, String>,
+    type_by_object: HashMap<u32, u32>,
+    material_names_by_object: HashMap<u32, Vec<String>>,
     psets_by_object: PsetsByObject,
 }
 
@@ -300,6 +315,7 @@ fn convert_file(input: &Path, options: &ConvertOptions) -> Result<PathBuf> {
             &skipped_unsupported_items,
         ))?,
     )?;
+    write_mesh_diagnostic_outputs(&output_dir, &features)?;
     write_ifc_info_outputs_with_coordinate_info(
         input,
         &output_dir,
@@ -592,6 +608,8 @@ fn mesh_triangle_range(
             mesh.colors.push(*color);
         }
         mesh.batch_ids.push(batch_id);
+        mesh.item_ids
+            .push(source.item_ids.get(index).copied().unwrap_or_default());
     }
     mesh
 }
@@ -711,6 +729,14 @@ fn build_batch_table(metadata: &[FeatureMetadata]) -> Value {
         Value::Array(metadata.iter().map(|m| json!(m.group_names)).collect()),
     );
     object.insert(
+        "materials".to_string(),
+        Value::Array(metadata.iter().map(|m| json!(m.materials)).collect()),
+    );
+    object.insert(
+        "material_names".to_string(),
+        Value::Array(metadata.iter().map(|m| json!(m.material_names)).collect()),
+    );
+    object.insert(
         "style_id".to_string(),
         Value::Array(metadata.iter().map(|m| json!(m.style_id)).collect()),
     );
@@ -757,6 +783,300 @@ fn build_unsupported_geometry_report(
         "feature_count": features.len(),
         "unsupported_items": unsupported,
     })
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct MeshDiagnosticSummary {
+    product_count: usize,
+    triangle_count: usize,
+    all_triangle_edge_count: usize,
+    candidate_edge_count: usize,
+    unique_edge_count: usize,
+    clean_edge_count: usize,
+    boundary_edge_count: usize,
+    crease_edge_count: usize,
+    coplanar_shared_edge_count: usize,
+    item_boundary_edge_count: usize,
+    product_boundary_edge_count: usize,
+    material_boundary_edge_count: usize,
+    removed_short_edge_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct MeshDiagnosticProduct {
+    ifc_step_id: u32,
+    global_id: String,
+    ifc_type: String,
+    name: String,
+    representation_type: String,
+    representation_types: BTreeMap<String, usize>,
+    triangle_count: usize,
+    all_triangle_edge_count: usize,
+    candidate_edge_count: usize,
+    unique_edge_count: usize,
+    boundary_edge_count: usize,
+    crease_edge_count: usize,
+    coplanar_shared_edge_count: usize,
+    item_boundary_edge_count: usize,
+    product_boundary_edge_count: usize,
+    material_boundary_edge_count: usize,
+    removed_short_edge_count: usize,
+    clean_edge_count: usize,
+    material_color_count: usize,
+    clean_edge_file: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct MeshDiagnosticReport {
+    schema_version: u32,
+    coordinate_space: &'static str,
+    crease_angle_degrees: f64,
+    edge_tolerance: f64,
+    min_edge_length: f64,
+    summary: MeshDiagnosticSummary,
+    top_triangle_heavy_products: Vec<MeshDiagnosticProduct>,
+    products: Vec<MeshDiagnosticProduct>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CleanEdgeFile {
+    schema_version: u32,
+    coordinate_space: &'static str,
+    crease_angle_degrees: f64,
+    min_edge_length: f64,
+    ifc_step_id: u32,
+    global_id: String,
+    ifc_type: String,
+    name: String,
+    edge_count: usize,
+    edges: Vec<CleanEdgeSegment>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ExportReport {
+    schema_version: u32,
+    clean_edge_overlay: CleanEdgeOverlayReport,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CleanEdgeOverlayReport {
+    enabled: bool,
+    file: &'static str,
+    coordinate_space: &'static str,
+    color: &'static str,
+    opacity: f64,
+    width_px: u32,
+    crease_angle_degrees: f64,
+    edge_tolerance: f64,
+    min_edge_length: f64,
+    source_triangle_count: usize,
+    candidate_edge_count: usize,
+    kept_boundary_edge_count: usize,
+    kept_crease_edge_count: usize,
+    kept_item_boundary_edge_count: usize,
+    kept_product_boundary_edge_count: usize,
+    kept_material_boundary_edge_count: usize,
+    removed_coplanar_edge_count: usize,
+    removed_short_edge_count: usize,
+    clean_edge_count: usize,
+}
+
+fn write_mesh_diagnostic_outputs(output_dir: &Path, features: &[Feature]) -> Result<()> {
+    let clean_edges_dir = output_dir.join("clean_edges");
+    fs::create_dir_all(&clean_edges_dir)?;
+    let mut products = Vec::with_capacity(features.len());
+    let mut all_clean_edges = Vec::new();
+
+    for feature in features {
+        let diagnostics = feature
+            .mesh
+            .edge_diagnostics_with_options(EdgeDiagnosticOptions {
+                crease_angle_deg: MESH_DIAGNOSTIC_CREASE_ANGLE_DEG,
+                tolerance: MESH_DIAGNOSTIC_EDGE_TOLERANCE,
+                min_edge_length: MESH_DIAGNOSTIC_MIN_EDGE_LENGTH,
+            });
+        let edge_file_name = format!("edges_{}.json", feature.metadata.ifc_step_id);
+        let edge_file_path = clean_edges_dir.join(&edge_file_name);
+        let clean_edges = diagnostics.clean_edges.clone();
+        let clean_edge_file = CleanEdgeFile {
+            schema_version: 1,
+            coordinate_space: "tileset-local",
+            crease_angle_degrees: MESH_DIAGNOSTIC_CREASE_ANGLE_DEG,
+            min_edge_length: MESH_DIAGNOSTIC_MIN_EDGE_LENGTH,
+            ifc_step_id: feature.metadata.ifc_step_id,
+            global_id: feature.metadata.global_id.clone(),
+            ifc_type: feature.metadata.ifc_type.clone(),
+            name: feature.metadata.name.clone(),
+            edge_count: diagnostics.clean_edge_count,
+            edges: clean_edges.clone(),
+        };
+        fs::write(edge_file_path, serde_json::to_vec(&clean_edge_file)?)?;
+        all_clean_edges.extend(clean_edges);
+
+        products.push(MeshDiagnosticProduct {
+            ifc_step_id: feature.metadata.ifc_step_id,
+            global_id: feature.metadata.global_id.clone(),
+            ifc_type: feature.metadata.ifc_type.clone(),
+            name: feature.metadata.name.clone(),
+            representation_type: primary_representation_type(&feature.representation_types),
+            representation_types: feature.representation_types.clone(),
+            triangle_count: diagnostics.triangle_count,
+            all_triangle_edge_count: diagnostics.all_triangle_edge_count,
+            candidate_edge_count: diagnostics.candidate_edge_count,
+            unique_edge_count: diagnostics.unique_edge_count,
+            boundary_edge_count: diagnostics.boundary_edge_count,
+            crease_edge_count: diagnostics.crease_edge_count,
+            coplanar_shared_edge_count: diagnostics.coplanar_shared_edge_count,
+            item_boundary_edge_count: diagnostics.item_boundary_edge_count,
+            product_boundary_edge_count: diagnostics.product_boundary_edge_count,
+            material_boundary_edge_count: diagnostics.material_boundary_edge_count,
+            removed_short_edge_count: diagnostics.removed_short_edge_count,
+            clean_edge_count: diagnostics.clean_edge_count,
+            material_color_count: material_color_count(&feature.mesh),
+            clean_edge_file: format!("clean_edges/{edge_file_name}"),
+        });
+    }
+
+    let summary = MeshDiagnosticSummary {
+        product_count: products.len(),
+        triangle_count: products.iter().map(|product| product.triangle_count).sum(),
+        all_triangle_edge_count: products
+            .iter()
+            .map(|product| product.all_triangle_edge_count)
+            .sum(),
+        candidate_edge_count: products
+            .iter()
+            .map(|product| product.candidate_edge_count)
+            .sum(),
+        unique_edge_count: products
+            .iter()
+            .map(|product| product.unique_edge_count)
+            .sum(),
+        clean_edge_count: products
+            .iter()
+            .map(|product| product.clean_edge_count)
+            .sum(),
+        boundary_edge_count: products
+            .iter()
+            .map(|product| product.boundary_edge_count)
+            .sum(),
+        crease_edge_count: products
+            .iter()
+            .map(|product| product.crease_edge_count)
+            .sum(),
+        coplanar_shared_edge_count: products
+            .iter()
+            .map(|product| product.coplanar_shared_edge_count)
+            .sum(),
+        item_boundary_edge_count: products
+            .iter()
+            .map(|product| product.item_boundary_edge_count)
+            .sum(),
+        product_boundary_edge_count: products
+            .iter()
+            .map(|product| product.product_boundary_edge_count)
+            .sum(),
+        material_boundary_edge_count: products
+            .iter()
+            .map(|product| product.material_boundary_edge_count)
+            .sum(),
+        removed_short_edge_count: products
+            .iter()
+            .map(|product| product.removed_short_edge_count)
+            .sum(),
+    };
+    let mut top_triangle_heavy_products = products.clone();
+    top_triangle_heavy_products.sort_by(|a, b| {
+        b.triangle_count
+            .cmp(&a.triangle_count)
+            .then_with(|| a.ifc_step_id.cmp(&b.ifc_step_id))
+    });
+    top_triangle_heavy_products.truncate(TOP_TRIANGLE_HEAVY_PRODUCT_COUNT);
+
+    let report = MeshDiagnosticReport {
+        schema_version: 1,
+        coordinate_space: "tileset-local",
+        crease_angle_degrees: MESH_DIAGNOSTIC_CREASE_ANGLE_DEG,
+        edge_tolerance: MESH_DIAGNOSTIC_EDGE_TOLERANCE,
+        min_edge_length: MESH_DIAGNOSTIC_MIN_EDGE_LENGTH,
+        summary,
+        top_triangle_heavy_products,
+        products,
+    };
+    fs::write(
+        output_dir.join("mesh_diagnostic_report.json"),
+        serde_json::to_vec_pretty(&report)?,
+    )?;
+    if !all_clean_edges.is_empty() {
+        let extras = json!({
+            "kind": "clean_edge_overlay",
+            "coordinateSpace": "tileset-local",
+            "source": "export-time mesh edge analysis",
+            "creaseAngleDegrees": MESH_DIAGNOSTIC_CREASE_ANGLE_DEG,
+            "minEdgeLength": MESH_DIAGNOSTIC_MIN_EDGE_LENGTH
+        });
+        fs::write(
+            output_dir.join(CLEAN_EDGE_GLB_FILE),
+            glb::build_line_glb(&all_clean_edges, CLEAN_EDGE_COLOR_RGBA, Some(extras))?,
+        )?;
+    }
+    let export_report = ExportReport {
+        schema_version: 1,
+        clean_edge_overlay: CleanEdgeOverlayReport {
+            enabled: !all_clean_edges.is_empty(),
+            file: CLEAN_EDGE_GLB_FILE,
+            coordinate_space: "tileset-local",
+            color: CLEAN_EDGE_COLOR_HEX,
+            opacity: CLEAN_EDGE_COLOR_RGBA[3],
+            width_px: CLEAN_EDGE_WIDTH_PX,
+            crease_angle_degrees: MESH_DIAGNOSTIC_CREASE_ANGLE_DEG,
+            edge_tolerance: MESH_DIAGNOSTIC_EDGE_TOLERANCE,
+            min_edge_length: MESH_DIAGNOSTIC_MIN_EDGE_LENGTH,
+            source_triangle_count: report.summary.triangle_count,
+            candidate_edge_count: report.summary.candidate_edge_count,
+            kept_boundary_edge_count: report.summary.boundary_edge_count,
+            kept_crease_edge_count: report.summary.crease_edge_count,
+            kept_item_boundary_edge_count: report.summary.item_boundary_edge_count,
+            kept_product_boundary_edge_count: report.summary.product_boundary_edge_count,
+            kept_material_boundary_edge_count: report.summary.material_boundary_edge_count,
+            removed_coplanar_edge_count: report.summary.coplanar_shared_edge_count,
+            removed_short_edge_count: report.summary.removed_short_edge_count,
+            clean_edge_count: report.summary.clean_edge_count,
+        },
+    };
+    fs::write(
+        output_dir.join("export_report.json"),
+        serde_json::to_vec_pretty(&export_report)?,
+    )?;
+    Ok(())
+}
+
+fn primary_representation_type(types: &BTreeMap<String, usize>) -> String {
+    for preferred in ["Brep", "SweptSolid", "AdvancedBrep", "SurfaceModel"] {
+        if types.contains_key(preferred) {
+            return preferred.to_string();
+        }
+    }
+    types.keys().next().cloned().unwrap_or_default()
+}
+
+fn material_color_count(mesh: &Mesh) -> usize {
+    mesh.colors
+        .iter()
+        .map(|color| {
+            [
+                quantize_color(color[0]),
+                quantize_color(color[1]),
+                quantize_color(color[2]),
+                quantize_color(color[3]),
+            ]
+        })
+        .collect::<HashSet<_>>()
+        .len()
+}
+
+fn quantize_color(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
 fn merge_unsupported_items(target: &mut BTreeMap<String, usize>, source: BTreeMap<String, usize>) {
@@ -841,6 +1161,8 @@ fn build_feature(
     let building_id = storey_id.and_then(|id| find_ancestor(ctx, id, "IFCBUILDING"));
     let site_id = storey_id.and_then(|id| find_ancestor(ctx, id, "IFCSITE"));
     let psets = collect_psets_json(ctx, &[Some(entity.id), storey_id, building_id, site_id])?;
+    let type_id = ctx.type_by_object.get(&entity.id).copied();
+    let material_names = collect_material_names(ctx, &[Some(entity.id), type_id]);
 
     let color = resolved.first_color.unwrap_or([0.65, 0.65, 0.65, 1.0]);
     let metadata = FeatureMetadata {
@@ -865,6 +1187,8 @@ fn build_feature(
             .get(&entity.id)
             .cloned()
             .unwrap_or_default(),
+        materials: material_names.join(", "),
+        material_names,
         style_id: resolved
             .first_style_id
             .map(|id| format!("#{id}"))
@@ -875,6 +1199,7 @@ fn build_feature(
 
     Ok(FeatureBuildResult::Converted(Feature {
         metadata,
+        representation_types: resolved.representation_types,
         mesh: resolved.mesh,
         unsupported_items: resolved.stats.unsupported_items,
     }))
@@ -949,6 +1274,12 @@ fn mesh_shape_representation(
     }
 
     let mut resolved = MeshResolve::default();
+    if !rep_type.is_empty() {
+        *resolved
+            .representation_types
+            .entry(rep_type.clone())
+            .or_insert(0) += 1;
+    }
     for item_id in args.get(3).map(|arg| extract_refs(arg)).unwrap_or_default() {
         let Some(item) = index.entity(item_id) else {
             continue;
@@ -964,12 +1295,13 @@ fn mesh_shape_representation(
                     } else {
                         transform
                     };
-                let mesh = mesh_faceted_brep(
+                let mut mesh = mesh_faceted_brep(
                     index,
                     item_id,
                     &item_transform,
                     MeshBuildOptions { batch_id: 0, color },
                 )?;
+                mesh.set_item_id(item_id);
                 if !mesh.is_empty() {
                     if styles.color_for_item(item_id).is_some() && resolved.first_style_id.is_none()
                     {
@@ -991,12 +1323,13 @@ fn mesh_shape_representation(
                     } else {
                         transform
                     };
-                let mesh = crate::geometry::mesh_face_based_surface_model(
+                let mut mesh = crate::geometry::mesh_face_based_surface_model(
                     index,
                     item_id,
                     &item_transform,
                     MeshBuildOptions { batch_id: 0, color },
                 )?;
+                mesh.set_item_id(item_id);
                 if !mesh.is_empty() {
                     if styles.color_for_item(item_id).is_some() && resolved.first_style_id.is_none()
                     {
@@ -1018,12 +1351,13 @@ fn mesh_shape_representation(
                     } else {
                         transform
                     };
-                let mesh = crate::geometry::mesh_shell_based_surface_model(
+                let mut mesh = crate::geometry::mesh_shell_based_surface_model(
                     index,
                     item_id,
                     &item_transform,
                     MeshBuildOptions { batch_id: 0, color },
                 )?;
+                mesh.set_item_id(item_id);
                 if !mesh.is_empty() {
                     if styles.color_for_item(item_id).is_some() && resolved.first_style_id.is_none()
                     {
@@ -1045,12 +1379,13 @@ fn mesh_shape_representation(
                     } else {
                         transform
                     };
-                let mesh = mesh_extruded_area_solid(
+                let mut mesh = mesh_extruded_area_solid(
                     index,
                     item_id,
                     &item_transform,
                     MeshBuildOptions { batch_id: 0, color },
                 )?;
+                mesh.set_item_id(item_id);
                 if !mesh.is_empty() {
                     if styles.color_for_item(item_id).is_some() && resolved.first_style_id.is_none()
                     {
@@ -1116,6 +1451,9 @@ fn merge_resolve(target: &mut MeshResolve, source: MeshResolve) {
         target.first_color = source.first_color;
     }
     target.mesh.append_with_batch(&source.mesh, 0);
+    for (key, value) in source.representation_types {
+        *target.representation_types.entry(key).or_insert(0) += value;
+    }
     target.stats.missing_color_faces += source.stats.missing_color_faces;
     for (key, value) in source.stats.unsupported_items {
         *target.stats.unsupported_items.entry(key).or_insert(0) += value;
@@ -1189,6 +1527,35 @@ fn build_model_context(index: &StepIndex) -> ModelContext {
         }
     }
 
+    for rel in index.entities_by_type("IFCRELDEFINESBYTYPE") {
+        let args = split_arguments(index.body(rel));
+        let related = args.get(4).map(|arg| extract_refs(arg)).unwrap_or_default();
+        let Some(type_id) = args.get(5).and_then(|arg| extract_first_ref(arg)) else {
+            continue;
+        };
+        for object_id in related {
+            ctx.type_by_object.insert(object_id, type_id);
+        }
+    }
+
+    for rel in index.entities_by_type("IFCRELASSOCIATESMATERIAL") {
+        let args = split_arguments(index.body(rel));
+        let related = args.get(4).map(|arg| extract_refs(arg)).unwrap_or_default();
+        let Some(material_id) = args.get(5).and_then(|arg| extract_first_ref(arg)) else {
+            continue;
+        };
+        let names = resolve_material_names(index, material_id, &mut HashSet::new());
+        if names.is_empty() {
+            continue;
+        }
+        for object_id in related {
+            extend_unique_strings(
+                ctx.material_names_by_object.entry(object_id).or_default(),
+                &names,
+            );
+        }
+    }
+
     ctx.psets_by_object = build_psets(index);
     ctx
 }
@@ -1251,6 +1618,72 @@ fn collect_psets_json(ctx: &ModelContext, ids: &[Option<u32>]) -> Result<String>
         }
     }
     Ok(serde_json::to_string(&Value::Object(root))?)
+}
+
+fn collect_material_names(ctx: &ModelContext, ids: &[Option<u32>]) -> Vec<String> {
+    let mut names = Vec::new();
+    for id in ids.iter().flatten() {
+        if let Some(materials) = ctx.material_names_by_object.get(id) {
+            extend_unique_strings(&mut names, materials);
+        }
+    }
+    names
+}
+
+fn resolve_material_names(
+    index: &StepIndex,
+    material_id: u32,
+    visited: &mut HashSet<u32>,
+) -> Vec<String> {
+    if !visited.insert(material_id) {
+        return Vec::new();
+    }
+    let Some(entity) = index.entity(material_id) else {
+        return Vec::new();
+    };
+    let args = split_arguments(index.body(entity));
+    if entity.type_name == "IFCMATERIAL" {
+        return args
+            .first()
+            .and_then(|arg| decode_material_name(arg))
+            .into_iter()
+            .collect();
+    }
+    if !entity.type_name.starts_with("IFCMATERIAL") {
+        return Vec::new();
+    }
+
+    let mut names = Vec::new();
+    for ref_id in extract_refs(index.body(entity)) {
+        let nested = resolve_material_names(index, ref_id, visited);
+        extend_unique_strings(&mut names, &nested);
+    }
+    names
+}
+
+fn decode_material_name(arg: &str) -> Option<String> {
+    let name = normalize_text(decode_ifc_string(arg));
+    if is_visible_material_name(&name) {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+fn is_visible_material_name(name: &str) -> bool {
+    let normalized = name.trim();
+    if normalized.is_empty() || normalized == "$" || normalized == "*" {
+        return false;
+    }
+    !normalized.eq_ignore_ascii_case("<Unnamed>")
+}
+
+fn extend_unique_strings(target: &mut Vec<String>, source: &[String]) {
+    for value in source {
+        if !target.iter().any(|existing| existing == value) {
+            target.push(value.clone());
+        }
+    }
 }
 
 fn parse_ifc_value(input: &str) -> Value {

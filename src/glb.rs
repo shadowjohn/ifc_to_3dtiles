@@ -1,7 +1,7 @@
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::geometry::Mesh;
+use crate::geometry::{CleanEdgeSegment, Mesh};
 
 pub fn build_glb(mesh: &Mesh) -> Result<Vec<u8>> {
     build_glb_with_extras(mesh, None)
@@ -95,23 +95,76 @@ pub fn build_glb_with_extras(mesh: &Mesh, extras: Option<Value>) -> Result<Vec<u
         json_value["meshes"][0]["extras"] = extras;
     }
 
-    let mut json_bytes = serde_json::to_vec(&json_value)?;
-    while json_bytes.len() % 4 != 0 {
-        json_bytes.push(b' ');
+    pack_glb(json_value, bin)
+}
+
+pub fn build_line_glb(
+    segments: &[CleanEdgeSegment],
+    color: [f64; 4],
+    extras: Option<Value>,
+) -> Result<Vec<u8>> {
+    if segments.is_empty() {
+        bail!("cannot build GLB for empty line set");
+    }
+    let vertex_count = segments.len() * 2;
+    if vertex_count > u32::MAX as usize {
+        bail!("line set has too many vertices");
     }
 
-    let total_len = 12 + 8 + json_bytes.len() + 8 + bin.len();
-    let mut out = Vec::with_capacity(total_len);
-    out.extend_from_slice(b"glTF");
-    out.extend_from_slice(&2u32.to_le_bytes());
-    out.extend_from_slice(&(total_len as u32).to_le_bytes());
-    out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
-    out.extend_from_slice(b"JSON");
-    out.extend_from_slice(&json_bytes);
-    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
-    out.extend_from_slice(b"BIN\0");
-    out.extend_from_slice(&bin);
-    Ok(out)
+    let mut positions = Vec::with_capacity(vertex_count);
+    let mut bin = Vec::new();
+    let position_offset = bin.len();
+    for segment in segments {
+        for p in [segment.start, segment.end] {
+            positions.push(p);
+            for v in p {
+                bin.extend_from_slice(&(v as f32).to_le_bytes());
+            }
+        }
+    }
+    pad4(&mut bin);
+
+    let (min, max) = position_min_max(&positions);
+    let mut json_value = json!({
+        "asset": { "version": "2.0", "generator": "ifc_to_3dtiles clean edge overlay" },
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{
+            "mesh": 0,
+            "matrix": [1,0,0,0, 0,0,-1,0, 0,1,0,0, 0,0,0,1]
+        }],
+        "meshes": [{
+            "primitives": [{
+                "attributes": {
+                    "POSITION": 0
+                },
+                "material": 0,
+                "mode": 1
+            }]
+        }],
+        "materials": [{
+            "doubleSided": true,
+            "alphaMode": "BLEND",
+            "pbrMetallicRoughness": {
+                "baseColorFactor": color,
+                "metallicFactor": 0,
+                "roughnessFactor": 1
+            }
+        }],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": position_offset, "byteLength": vertex_count * 12, "target": 34962 }
+        ],
+        "accessors": [
+            { "bufferView": 0, "byteOffset": 0, "componentType": 5126, "count": vertex_count, "type": "VEC3", "min": min, "max": max }
+        ]
+    });
+    if let Some(extras) = extras {
+        json_value["nodes"][0]["extras"] = extras.clone();
+        json_value["meshes"][0]["extras"] = extras;
+    }
+
+    pack_glb(json_value, bin)
 }
 
 fn pad4(bytes: &mut Vec<u8>) {
@@ -130,4 +183,24 @@ fn position_min_max(positions: &[[f64; 3]]) -> ([f32; 3], [f32; 3]) {
         }
     }
     (min, max)
+}
+
+fn pack_glb(json_value: Value, bin: Vec<u8>) -> Result<Vec<u8>> {
+    let mut json_bytes = serde_json::to_vec(&json_value)?;
+    while json_bytes.len() % 4 != 0 {
+        json_bytes.push(b' ');
+    }
+
+    let total_len = 12 + 8 + json_bytes.len() + 8 + bin.len();
+    let mut out = Vec::with_capacity(total_len);
+    out.extend_from_slice(b"glTF");
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&(total_len as u32).to_le_bytes());
+    out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"JSON");
+    out.extend_from_slice(&json_bytes);
+    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"BIN\0");
+    out.extend_from_slice(&bin);
+    Ok(out)
 }

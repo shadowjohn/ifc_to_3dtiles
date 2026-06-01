@@ -530,7 +530,12 @@ fn is_supported_geometry_type(item_type: &str) -> bool {
     matches!(
         item_type,
         "IFCFACETEDBREP" | "IFCFACEBASEDSURFACEMODEL" | "IFCSHELLBASEDSURFACEMODEL"
-    ) || item_type == "IFCEXTRUDEDAREASOLID:IFCCIRCLEPROFILEDEF"
+    ) || matches!(
+        item_type,
+        "IFCEXTRUDEDAREASOLID:IFCCIRCLEPROFILEDEF"
+            | "IFCEXTRUDEDAREASOLID:IFCARBITRARYCLOSEDPROFILEDEF"
+            | "IFCEXTRUDEDAREASOLID:IFCARBITRARYPROFILEDEFWITHVOIDS"
+    )
 }
 
 fn property_value_text(input: &str) -> String {

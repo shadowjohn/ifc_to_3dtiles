@@ -2,7 +2,18 @@ window.IFC_VIEWER_CONFIG = {
   // Shared defaults used by index.html, index_three.html, and index_maplibre_three.html.
   common: {
     basemap: "emap5",              // emap5 | googleRoadmap | googleSatellite | osm
+    displayPreset: "default",      // default | autodesk | showcase
     normalMode: "flat",            // flat | smooth90 | smooth
+    edges: true,
+    cleanEdgeUrl: "clean_edges.glb",
+    cleanEdgeRenderer: "jsonPolyline", // jsonPolyline | glb
+    edgeMode: "clean",             // none | clean | allTriangles
+    edgeScope: "all",              // selected | all
+    edgeColor: "#000000",
+    edgeOpacity: 0.65,
+    edgeWidth: 1,
+    edgeHideWhileMoving: true,
+    edgeIdleDelayMs: 300,
     renderScale: 1.0,              // 0.5 .. 1.0
     autoRenderScale: true,
     visualPreset: "sketchfab",     // default | sketchfab
@@ -17,29 +28,33 @@ window.IFC_VIEWER_CONFIG = {
     // Use true or false to force a specific behavior.
     underground: "auto",
     closeViewDepthGuard: true,
-    backgroundColor: "#dddddd",
-    globeBaseColor: "#dddddd",
-    lightIntensity: 3.2,
-    imageBasedLighting: 2.35,
-    modelLightBoost: 1.35,
+    visualPreset: "sunny",
+    backgroundColor: "#c8f2ff",
+    globeBaseColor: "#f2fbff",
+    lightIntensity: 5.2,
+    imageBasedLighting: 2.2,
+    modelLightBoost: 1.55,
     reflectionBoost: 0.38,
     reflectionRoughness: 0.28,
     cameraFillLight: true,
-    cameraFillLightIntensity: 3.4,
+    cameraFillLightIntensity: 3.0,
     // Hue-preserving fill light for Cesium to better match Sketchfab environment lighting.
-    ambientFill: 0.24,
-    toneMapping: "filmic",
-    displayBrightness: 0,
-    displayContrast: 1.02,
+    ambientFill: 0.22,
+    toneMapping: "pbrNeutral",
+    displayBrightness: 0.06,
+    displayContrast: 1.08,
     // Cesium shadowMap.darkness is the minimum light kept in shadow; higher means softer/lighter shadows.
-    shadowDarkness: 0.68,
+    shadowDarkness: 0.72,
     shadowLift: 0,
     materialMode: "original",      // original | silver | dark | mirror
-    atmosphere: false,
-    sun: false,
+    atmosphere: true,
+    sun: true,
     shadow: false,
     water: false,
-    time: "auto"                   // auto | HH:mm | minutes 0..1439
+    waterPreset: "off",            // off | subtle | showcase
+    roadSurfaceFallback: false,     // false | auto; visual aid only, not source IFC material
+    roadLineFallback: false,        // false | auto; visual aid only, not source IFC material
+    time: "12:00"                  // auto | HH:mm | minutes 0..1439
   },
 
   three: {

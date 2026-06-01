@@ -276,7 +276,12 @@
       if (status) status.textContent = "MapLibre Three viewer error: " + (reason || "promise rejected");
     });
   </script>
-  <script src="./config.js"></script>
+  <script>
+    (function () {
+      const version = new URLSearchParams(window.location.search).get("v") || "local";
+      document.write('<script src="./config.js?v=' + encodeURIComponent(version) + '"><\/script>');
+    }());
+  </script>
   <script src="../vendor/maplibre/maplibre-gl.js"></script>
   <script type="importmap">
     {

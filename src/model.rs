@@ -21,11 +21,13 @@ impl StyleTable {
         }
 
         let mut shading_to_color = HashMap::new();
-        for entity in index.entities_by_type("IFCSURFACESTYLESHADING") {
-            if let Some(color_ref) = extract_first_ref(index.body(entity))
-                && let Some(color) = colors.get(&color_ref)
-            {
-                shading_to_color.insert(entity.id, *color);
+        for style_type in ["IFCSURFACESTYLESHADING", "IFCSURFACESTYLERENDERING"] {
+            for entity in index.entities_by_type(style_type) {
+                if let Some(color_ref) = extract_first_ref(index.body(entity))
+                    && let Some(color) = colors.get(&color_ref)
+                {
+                    shading_to_color.insert(entity.id, *color);
+                }
             }
         }
 

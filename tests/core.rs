@@ -4,7 +4,7 @@ use ifc_to_3dtiles::{
     b3dm,
     convert::{ConvertOptions, NormalMode, median_origin},
     crs,
-    geometry::{self, MeshBuildOptions},
+    geometry::{self, Mesh, MeshBuildOptions},
     glb_tiles::{GlbToTilesOptions, glb_bounds_from_bytes},
     model::StyleTable,
     revit::{
@@ -14,6 +14,44 @@ use ifc_to_3dtiles::{
     rvt_job::{RvtExportJob, RvtExportOptions},
     step::{StepIndex, decode_ifc_string},
 };
+
+#[test]
+fn cesium_template_disables_dynamic_environment_maps_without_disabling_lighting() {
+    let html = std::fs::read_to_string(Path::new("out").join("html_template").join("index.html"))
+        .expect("cesium html template");
+
+    assert!(html.contains("function disableDynamicEnvironmentMap(tileset)"));
+    assert!(html.contains("environmentMapOptions: { enabled: false }"));
+    assert!(html.contains("environmentMapManager.enabled = false"));
+    assert!(html.contains("disableDynamicEnvironmentMap(tileset);"));
+    assert!(html.contains("viewer.scene.highDynamicRange = true"));
+    assert!(html.contains("postProcessStages.tonemapper"));
+    assert!(html.contains("imageBasedLightingFactor"));
+}
+
+#[test]
+fn cesium_template_exposes_showcase_visual_aids_and_json_clean_edges() {
+    let html = std::fs::read_to_string(Path::new("out").join("html_template").join("index.html"))
+        .expect("cesium html template");
+    let config =
+        std::fs::read_to_string(Path::new("out").join("html_template").join("config.js"))
+            .expect("viewer config");
+
+    assert!(config.contains("displayPreset: \"default\""));
+    assert!(config.contains("displayPreset: \"default\",      // default | autodesk | showcase"));
+    assert!(config.contains("roadSurfaceFallback: false"));
+    assert!(config.contains("roadLineFallback: false"));
+    assert!(config.contains("waterPreset: \"off\""));
+    assert!(config.contains("cleanEdgeRenderer: \"jsonPolyline\""));
+
+    assert!(html.contains("<option value=\"showcase\">展示美化</option>"));
+    assert!(html.contains("id=\"roadSurfaceToggle\""));
+    assert!(html.contains("id=\"roadLineToggle\""));
+    assert!(html.contains("showCleanEdgeOverlayForAllJson"));
+    assert!(html.contains("createRoadSurfaceFallback"));
+    assert!(html.contains("createRoadLineFallback"));
+    assert!(html.contains("resolveWaterHeight"));
+}
 
 #[test]
 fn step_index_handles_multiline_entities_and_wrapped_strings() {
@@ -31,6 +69,120 @@ fn step_index_handles_multiline_entities_and_wrapped_strings() {
 }
 
 #[test]
+fn mesh_edge_diagnostics_hides_coplanar_edges_and_keeps_creases_and_item_boundaries() {
+    let mut mesh = Mesh::new();
+    push_test_triangle(
+        &mut mesh,
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        10,
+    );
+    push_test_triangle(
+        &mut mesh,
+        [0.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+        10,
+    );
+    push_test_triangle(
+        &mut mesh,
+        [1.0, 0.0, 0.0],
+        [1.0, 0.0, 1.0],
+        [1.0, 1.0, 0.0],
+        10,
+    );
+    push_test_triangle(
+        &mut mesh,
+        [2.0, 0.0, 0.0],
+        [3.0, 0.0, 0.0],
+        [3.0, 1.0, 0.0],
+        20,
+    );
+    push_test_triangle(
+        &mut mesh,
+        [2.0, 0.0, 0.0],
+        [3.0, 1.0, 0.0],
+        [2.0, 1.0, 0.0],
+        21,
+    );
+
+    let diagnostics = mesh.edge_diagnostics(25.0, 1e-6);
+
+    assert_eq!(diagnostics.triangle_count, 5);
+    assert_eq!(diagnostics.boundary_edge_count, 9);
+    assert_eq!(diagnostics.crease_edge_count, 1);
+    assert_eq!(diagnostics.coplanar_shared_edge_count, 1);
+    assert_eq!(diagnostics.item_boundary_edge_count, 1);
+    assert_eq!(diagnostics.clean_edge_count, 11);
+    assert_eq!(diagnostics.all_triangle_edge_count, 15);
+    assert!(
+        diagnostics
+            .clean_edges
+            .iter()
+            .any(|edge| edge.kind == geometry::CleanEdgeKind::Crease)
+    );
+    assert!(
+        diagnostics
+            .clean_edges
+            .iter()
+            .any(|edge| edge.kind == geometry::CleanEdgeKind::ItemBoundary)
+    );
+}
+
+#[test]
+fn mesh_edge_diagnostics_filters_short_edges_and_keeps_material_boundaries() {
+    let mut mesh = Mesh::new();
+    push_colored_test_triangle(
+        &mut mesh,
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        10,
+        [0.5, 0.5, 0.5, 1.0],
+    );
+    push_colored_test_triangle(
+        &mut mesh,
+        [0.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+        10,
+        [0.8, 0.2, 0.2, 1.0],
+    );
+    push_colored_test_triangle(
+        &mut mesh,
+        [5.0, 0.0, 0.0],
+        [5.001, 0.0, 0.0],
+        [5.0, 0.001, 0.0],
+        10,
+        [0.5, 0.5, 0.5, 1.0],
+    );
+
+    let diagnostics = mesh.edge_diagnostics_with_options(geometry::EdgeDiagnosticOptions {
+        crease_angle_deg: 30.0,
+        tolerance: 1e-6,
+        min_edge_length: 0.01,
+    });
+
+    assert_eq!(diagnostics.triangle_count, 3);
+    assert_eq!(diagnostics.material_boundary_edge_count, 1);
+    assert_eq!(diagnostics.removed_short_edge_count, 3);
+    assert_eq!(diagnostics.coplanar_shared_edge_count, 0);
+    assert!(
+        diagnostics
+            .clean_edges
+            .iter()
+            .any(|edge| { edge.kind == geometry::CleanEdgeKind::MaterialBoundary })
+    );
+    assert!(diagnostics.clean_edges.iter().all(|edge| {
+        let dx = edge.end[0] - edge.start[0];
+        let dy = edge.end[1] - edge.start[1];
+        let dz = edge.end[2] - edge.start[2];
+        (dx * dx + dy * dy + dz * dz).sqrt() >= 0.01
+    }));
+}
+
+#[test]
 fn style_table_resolves_ifc_styled_item_rgb() {
     let ifc = "\
 #10=IFCCOLOURRGB($,0.25,0.5,0.75);
@@ -43,6 +195,21 @@ fn style_table_resolves_ifc_styled_item_rgb() {
     let styles = StyleTable::from_index(&index);
 
     assert_eq!(styles.color_for_item(99), Some([0.25, 0.5, 0.75, 1.0]));
+}
+
+#[test]
+fn style_table_resolves_ifc_surface_style_rendering_rgb() {
+    let ifc = "\
+#10=IFCCOLOURRGB($,0.75,0.7,0.65);
+#11=IFCSURFACESTYLERENDERING(#10,0.,$,$,$,$,IFCNORMALISEDRATIOMEASURE(0.5),IFCSPECULAREXPONENT(128.),.NOTDEFINED.);
+#12=IFCSURFACESTYLE('rendering style',.BOTH.,(#11));
+#13=IFCPRESENTATIONSTYLEASSIGNMENT((#12));
+#14=IFCSTYLEDITEM(#99,(#13),$);
+";
+    let index = StepIndex::parse(ifc);
+    let styles = StyleTable::from_index(&index);
+
+    assert_eq!(styles.color_for_item(99), Some([0.75, 0.7, 0.65, 1.0]));
 }
 
 #[test]
@@ -375,6 +542,46 @@ fn faceted_brep_cube_generates_twelve_triangles() {
 }
 
 #[test]
+fn concave_polyloop_does_not_emit_triangles_across_opening() {
+    let ifc = "\
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCCARTESIANPOINT((4.,0.,0.));
+#3=IFCCARTESIANPOINT((4.,4.,0.));
+#4=IFCCARTESIANPOINT((3.,4.,0.));
+#5=IFCCARTESIANPOINT((3.,1.,0.));
+#6=IFCCARTESIANPOINT((1.,1.,0.));
+#7=IFCCARTESIANPOINT((1.,4.,0.));
+#8=IFCCARTESIANPOINT((0.,4.,0.));
+#11=IFCPOLYLOOP((#1,#2,#3,#4,#5,#6,#7,#8));
+#21=IFCFACEOUTERBOUND(#11,.T.);
+#31=IFCFACE((#21));
+#40=IFCCLOSEDSHELL((#31));
+#50=IFCFACETEDBREP(#40);
+";
+    let index = StepIndex::parse(ifc);
+    let mesh = geometry::mesh_faceted_brep(
+        &index,
+        50,
+        &geometry::Mat4::identity(),
+        MeshBuildOptions {
+            batch_id: 7,
+            color: [1.0, 0.0, 0.0, 1.0],
+        },
+    )
+    .expect("mesh");
+
+    assert_eq!(mesh.triangle_count(), 6);
+    for triangle in mesh.positions.chunks_exact(3) {
+        let center_x = (triangle[0][0] + triangle[1][0] + triangle[2][0]) / 3.0;
+        let center_y = (triangle[0][1] + triangle[1][1] + triangle[2][1]) / 3.0;
+        assert!(
+            !(center_x > 1.0 && center_x < 3.0 && center_y > 1.0 && center_y < 4.0),
+            "triangle crossed concave opening: {triangle:?}"
+        );
+    }
+}
+
+#[test]
 fn shell_based_surface_model_generates_triangles() {
     let ifc = "\
 #1=IFCCARTESIANPOINT((0.,0.,0.));
@@ -430,6 +637,68 @@ fn face_based_surface_model_generates_triangles() {
 
     assert_eq!(mesh.triangle_count(), 2);
     assert!(mesh.batch_ids.iter().all(|id| *id == 4));
+}
+
+#[test]
+fn arbitrary_profile_with_voids_extrusion_generates_mesh() {
+    let ifc = "\
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCDIRECTION((0.,0.,1.));
+#3=IFCDIRECTION((1.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);
+#10=IFCCARTESIANPOINT((0.,0.));
+#11=IFCCARTESIANPOINT((4.,0.));
+#12=IFCCARTESIANPOINT((4.,4.));
+#13=IFCCARTESIANPOINT((0.,4.));
+#14=IFCPOLYLINE((#10,#11,#12,#13,#10));
+#20=IFCCARTESIANPOINT((1.,1.));
+#21=IFCCARTESIANPOINT((1.,3.));
+#22=IFCCARTESIANPOINT((3.,3.));
+#23=IFCCARTESIANPOINT((3.,1.));
+#24=IFCPOLYLINE((#20,#21,#22,#23,#20));
+#30=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,'Opening panel',#14,(#24));
+#31=IFCEXTRUDEDAREASOLID(#30,#4,#2,0.25);
+";
+    let index = StepIndex::parse(ifc);
+    let mesh = geometry::mesh_extruded_area_solid(
+        &index,
+        31,
+        &geometry::Mat4::identity(),
+        MeshBuildOptions {
+            batch_id: 6,
+            color: [1.0, 1.0, 1.0, 1.0],
+        },
+    )
+    .expect("arbitrary profile mesh");
+
+    assert!(
+        mesh.triangle_count() > 0,
+        "arbitrary profile with voids should not be skipped"
+    );
+    assert!(mesh.batch_ids.iter().all(|id| *id == 6));
+    let top_triangles = mesh
+        .positions
+        .chunks_exact(3)
+        .filter(|triangle| triangle.iter().all(|point| (point[2] - 0.25).abs() < 1e-9))
+        .count();
+    assert!(top_triangles > 0, "top cap should be triangulated");
+    for triangle in mesh.positions.chunks_exact(3) {
+        let center_x = (triangle[0][0] + triangle[1][0] + triangle[2][0]) / 3.0;
+        let center_y = (triangle[0][1] + triangle[1][1] + triangle[2][1]) / 3.0;
+        let on_cap = triangle
+            .iter()
+            .all(|point| point[2].abs() < 1e-9 || (point[2] - 0.25).abs() < 1e-9);
+        if on_cap
+            && triangle
+                .iter()
+                .all(|point| (point[2] - triangle[0][2]).abs() < 1e-9)
+        {
+            assert!(
+                !(center_x > 1.0 && center_x < 3.0 && center_y > 1.0 && center_y < 3.0),
+                "cap triangle crossed profile void: {triangle:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -717,6 +986,10 @@ fn revit_like_ifc_wall_converts_to_flat_and_smooth_glb_with_metadata() {
     assert!(out_dir.join("ifc_products.csv").is_file());
     assert!(out_dir.join("ifc_properties.csv").is_file());
     assert!(out_dir.join("ifc_geometry_items.csv").is_file());
+    assert!(out_dir.join("mesh_diagnostic_report.json").is_file());
+    assert!(out_dir.join("clean_edges").join("edges_90.json").is_file());
+    assert!(out_dir.join("clean_edges.glb").is_file());
+    assert!(out_dir.join("export_report.json").is_file());
     assert!(out_dir.join("tileset_smooth_90.json").is_file());
     assert!(
         out_dir
@@ -730,6 +1003,10 @@ fn revit_like_ifc_wall_converts_to_flat_and_smooth_glb_with_metadata() {
         flat_glb_json["nodes"][0]["extras"]["features"][0]["ifc_type"],
         "IFCWALL"
     );
+    assert_eq!(
+        flat_glb_json["nodes"][0]["extras"]["features"][0]["materials"],
+        "預設新材料"
+    );
     assert_eq!(flat_glb_json["meshes"][0]["extras"]["normalMode"], "flat");
 
     let metadata: serde_json::Value =
@@ -737,6 +1014,11 @@ fn revit_like_ifc_wall_converts_to_flat_and_smooth_glb_with_metadata() {
             .expect("metadata json");
     assert_eq!(metadata[0]["ifc_type"], "IFCWALL");
     assert_eq!(metadata[0]["name"], "Basic Wall");
+    assert_eq!(metadata[0]["materials"], "預設新材料");
+    assert_eq!(
+        metadata[0]["material_names"],
+        serde_json::json!(["預設新材料"])
+    );
     assert_eq!(metadata[0]["psets"]["Pset_WallCommon"]["Reference"], "W1");
 
     let info_json: serde_json::Value =
@@ -803,6 +1085,63 @@ fn revit_like_ifc_wall_converts_to_flat_and_smooth_glb_with_metadata() {
         std::fs::read_to_string(out_dir.join("ifc_geometry_items.csv")).expect("geometry csv");
     assert!(geometry_csv.contains("90,WALLGUID,IFCWALL"));
     assert!(geometry_csv.contains("Body,Brep,61,IFCFACETEDBREP"));
+
+    let mesh_report: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(out_dir.join("mesh_diagnostic_report.json")).expect("mesh report"),
+    )
+    .expect("mesh report json");
+    assert_eq!(mesh_report["crease_angle_degrees"], 30.0);
+    assert_eq!(mesh_report["min_edge_length"], 0.01);
+    assert_eq!(mesh_report["products"][0]["ifc_step_id"], 90);
+    assert_eq!(mesh_report["products"][0]["representation_type"], "Brep");
+    assert_eq!(mesh_report["products"][0]["triangle_count"], 12);
+    assert_eq!(mesh_report["products"][0]["candidate_edge_count"], 18);
+    assert_eq!(mesh_report["products"][0]["unique_edge_count"], 18);
+    assert_eq!(mesh_report["products"][0]["crease_edge_count"], 12);
+    assert_eq!(mesh_report["products"][0]["coplanar_shared_edge_count"], 6);
+    assert_eq!(mesh_report["products"][0]["removed_short_edge_count"], 0);
+    assert_eq!(mesh_report["products"][0]["material_color_count"], 1);
+    assert_eq!(
+        mesh_report["top_triangle_heavy_products"][0]["ifc_step_id"],
+        90
+    );
+
+    let clean_edges: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(out_dir.join("clean_edges").join("edges_90.json"))
+            .expect("clean edge metadata"),
+    )
+    .expect("clean edge json");
+    assert_eq!(clean_edges["coordinate_space"], "tileset-local");
+    assert_eq!(clean_edges["min_edge_length"], 0.01);
+    assert_eq!(clean_edges["edge_count"], 12);
+    assert_eq!(clean_edges["edges"].as_array().expect("edges").len(), 12);
+
+    let clean_edges_glb_json = read_glb_json(out_dir.join("clean_edges.glb"));
+    assert_eq!(
+        clean_edges_glb_json["meshes"][0]["primitives"][0]["mode"],
+        1
+    );
+    assert_eq!(clean_edges_glb_json["accessors"][0]["count"], 24);
+    assert_eq!(
+        clean_edges_glb_json["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"],
+        serde_json::json!([0.0, 0.0, 0.0, 0.65])
+    );
+
+    let export_report: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(out_dir.join("export_report.json")).expect("export report"),
+    )
+    .expect("export report json");
+    let clean_overlay = &export_report["clean_edge_overlay"];
+    assert_eq!(clean_overlay["file"], "clean_edges.glb");
+    assert_eq!(clean_overlay["color"], "#000000");
+    assert_eq!(clean_overlay["opacity"], 0.65);
+    assert_eq!(clean_overlay["width_px"], 1);
+    assert_eq!(clean_overlay["source_triangle_count"], 12);
+    assert_eq!(clean_overlay["candidate_edge_count"], 18);
+    assert_eq!(clean_overlay["kept_boundary_edge_count"], 0);
+    assert_eq!(clean_overlay["kept_crease_edge_count"], 12);
+    assert_eq!(clean_overlay["removed_coplanar_edge_count"], 6);
+    assert_eq!(clean_overlay["removed_short_edge_count"], 0);
 
     let smooth_90_tileset: serde_json::Value = serde_json::from_slice(
         &std::fs::read(out_dir.join("tileset_smooth_90.json")).expect("smooth 90 tileset"),
@@ -970,6 +1309,34 @@ fn read_glb_json(path: impl AsRef<Path>) -> serde_json::Value {
     let json_length = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
     assert_eq!(&bytes[16..20], b"JSON");
     serde_json::from_slice(&bytes[20..20 + json_length]).expect("glb json")
+}
+
+fn push_test_triangle(mesh: &mut Mesh, a: [f64; 3], b: [f64; 3], c: [f64; 3], item_id: u32) {
+    push_colored_test_triangle(mesh, a, b, c, item_id, [0.5, 0.5, 0.5, 1.0]);
+}
+
+fn push_colored_test_triangle(
+    mesh: &mut Mesh,
+    a: [f64; 3],
+    b: [f64; 3],
+    c: [f64; 3],
+    item_id: u32,
+    color: [f32; 4],
+) {
+    let normal = {
+        let ab = geometry::Vec3::new(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+        let ac = geometry::Vec3::new(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
+        ab.cross(ac).normalized().to_array()
+    };
+    for point in [a, b, c] {
+        mesh.positions.push(point);
+        mesh.normals.push(normal);
+        mesh.colors.push(color);
+        mesh.batch_ids.push(0);
+        mesh.item_ids.push(item_id);
+        mesh.bounds
+            .include(geometry::Vec3::new(point[0], point[1], point[2]));
+    }
 }
 
 fn minimal_glb_with_bounds(bounds: &[[f64; 3]; 2]) -> Vec<u8> {
@@ -1237,6 +1604,8 @@ DATA;
 #81=IFCPRODUCTDEFINITIONSHAPE($,$,(#80));
 #90=IFCWALL('WALLGUID',$,'Basic Wall','Wall from Revit',$,#14,#81,'W1');
 #91=IFCRELCONTAINEDINSPATIALSTRUCTURE('RC1',$,$,$,(#90),#4);
+#92=IFCMATERIAL('\\X2\\98108A2D65B067506599\\X0\\');
+#93=IFCRELASSOCIATESMATERIAL('RM1',$,$,$,(#90),#92);
 #100=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('W1'),$);
 #103=IFCPROPERTYSINGLEVALUE('DangerousFormula',$,IFCLABEL('=2+2'),$);
 #101=IFCPROPERTYSET('PS1',$,'Pset_WallCommon',$,(#100,#103));
@@ -1281,7 +1650,7 @@ fn revit_like_ifc_wall_with_unsupported_swept_solid() -> String {
 #201=IFCCARTESIANPOINT((1.,0.));
 #202=IFCCARTESIANPOINT((0.,1.));
 #203=IFCPOLYLINE((#200,#201,#202,#200));
-#204=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,'Triangle',#203);
+#204=IFCRECTANGLEPROFILEDEF(.AREA.,'Unsupported rectangle',$,1.,1.);
 #205=IFCEXTRUDEDAREASOLID(#204,#13,#11,1.);
 #206=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#205));
 #207=IFCPRODUCTDEFINITIONSHAPE($,$,(#206));

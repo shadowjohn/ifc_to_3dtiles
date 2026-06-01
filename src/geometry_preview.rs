@@ -1942,6 +1942,7 @@ fn append_triangle(
         mesh.normals.push(normal);
         mesh.colors.push(color);
         mesh.batch_ids.push(batch_id);
+        mesh.item_ids.push(0);
         mesh.bounds.include(Vec3::new(point[0], point[1], point[2]));
     }
 }

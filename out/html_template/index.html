@@ -104,6 +104,9 @@
     }
 
     .basemap-control,
+    .display-control,
+    .edge-control,
+    .edge-opacity-control,
     .material-control,
     .normal-control,
     .time-control,
@@ -166,11 +169,15 @@
     }
 
     .basemap-control,
+    .display-control,
+    .edge-control,
     .material-control {
       grid-template-columns: auto minmax(120px, 170px);
     }
 
     .basemap-control select,
+    .display-control select,
+    .edge-control select,
     .material-control select {
       width: 100%;
       height: 26px;
@@ -182,6 +189,7 @@
     }
 
     .normal-control input,
+    .edge-opacity-control input,
     .time-control input,
     .render-scale-control input,
     .explode-control input,
@@ -191,6 +199,7 @@
     }
 
     .normal-value,
+    .edge-opacity-value,
     .time-value,
     .render-scale-value,
     .explode-value,
@@ -567,10 +576,33 @@
           <span>材質</span>
           <select id="materialSelect" aria-label="材質模式">
             <option value="original" selected>原始</option>
+            <option value="autodesk">Autodesk 灰階</option>
             <option value="silver">銀灰金屬</option>
             <option value="dark">深色金屬</option>
             <option value="mirror">高反光測試</option>
           </select>
+        </label>
+        <label class="display-control">
+          <span>展示</span>
+          <select id="displayPresetSelect" aria-label="展示模式">
+            <option value="default" selected>原始模式</option>
+            <option value="autodesk">Autodesk-like</option>
+            <option value="showcase">展示美化</option>
+          </select>
+        </label>
+        <label class="edge-control">
+          <span>邊線</span>
+          <select id="edgeModeSelect" aria-label="選取邊線模式">
+            <option value="none">無</option>
+            <option value="cleanSelected" selected>cleanSelected</option>
+            <option value="cleanAll">cleanAll</option>
+            <option value="allTriangles">All Triangles (debug)</option>
+          </select>
+        </label>
+        <label class="edge-opacity-control">
+          <span>邊線</span>
+          <input id="edgeOpacitySlider" type="range" min="0" max="1" value="0.65" step="0.05">
+          <span id="edgeOpacityValue" class="edge-opacity-value">65%</span>
         </label>
         <label class="render-scale-control">
           <span>畫質</span>
@@ -597,6 +629,14 @@
         <label class="scene-toggle-control">
           <input id="waterToggle" type="checkbox" checked>
           <span>水波</span>
+        </label>
+        <label class="scene-toggle-control">
+          <input id="roadSurfaceToggle" type="checkbox">
+          <span>路面輔助</span>
+        </label>
+        <label class="scene-toggle-control">
+          <input id="roadLineToggle" type="checkbox">
+          <span>標線輔助</span>
         </label>
       </div>
       <div class="tool-group explode-tools">
@@ -652,7 +692,12 @@
   <div id="status" class="status">Loading tileset.json...</div>
   <div id="measureResult" class="measure-result">選取模式</div>
 
-  <script src="./config.js"></script>
+  <script>
+    (function () {
+      const version = new URLSearchParams(window.location.search).get("v") || "local";
+      document.write('<script src="./config.js?v=' + encodeURIComponent(version) + '"><\/script>');
+    }());
+  </script>
   <script>
     (async function () {
       const status = document.getElementById("status");
@@ -667,6 +712,8 @@
       const sunToggle = document.getElementById("sunToggle");
       const shadowToggle = document.getElementById("shadowToggle");
       const waterToggle = document.getElementById("waterToggle");
+      const roadSurfaceToggle = document.getElementById("roadSurfaceToggle");
+      const roadLineToggle = document.getElementById("roadLineToggle");
       const timeOfDaySlider = document.getElementById("timeOfDaySlider");
       const timeOfDayValue = document.getElementById("timeOfDayValue");
       const explodeSlider = document.getElementById("explodeSlider");
@@ -678,6 +725,10 @@
       const undergroundToggle = document.getElementById("undergroundToggle");
       const basemapSelect = document.getElementById("basemapSelect");
       const materialSelect = document.getElementById("materialSelect");
+      const displayPresetSelect = document.getElementById("displayPresetSelect");
+      const edgeModeSelect = document.getElementById("edgeModeSelect");
+      const edgeOpacitySlider = document.getElementById("edgeOpacitySlider");
+      const edgeOpacityValue = document.getElementById("edgeOpacityValue");
       const itemSummary = document.getElementById("itemSummary");
       const itemSearch = document.getElementById("itemSearch");
       const itemList = document.getElementById("itemList");
@@ -707,6 +758,16 @@
           brightness: 0.0,
           contrast: 1.0,
           specularBoost: 1.0
+        },
+        autodesk: {
+          label: "Autodesk 灰階",
+          metallic: 0.0,
+          roughness: 0.72,
+          tint: [0.66, 0.70, 0.72],
+          tintStrength: 1.0,
+          brightness: 0.08,
+          contrast: 1.04,
+          specularBoost: 0.38
         },
         silver: {
           label: "銀灰金屬",
@@ -756,14 +817,30 @@
       const DEFAULT_CESIUM_DISPLAY_CONTRAST = 1.02;
       const DEFAULT_CESIUM_SHADOW_DARKNESS = 0.68;
       const DEFAULT_CESIUM_SHADOW_LIFT = 0;
-      const glbReport = await readGlbTilesReportOptions();
+      const DEFAULT_EDGE_COLOR = "#000000";
+      const DEFAULT_EDGE_OPACITY = 0.65;
+      const DEFAULT_EDGE_WIDTH = 1.0;
+      const DEFAULT_CLEAN_EDGE_URL = "clean_edges.glb";
+      const DEFAULT_CLEAN_EDGE_RENDERER = "jsonPolyline";
+      const DEFAULT_EDGE_IDLE_DELAY_MS = 300;
+      const AUTODESK_EDGE_COLOR = "#000000";
+      const AUTODESK_EDGE_WIDTH = 1.0;
+      const AUTODESK_BACKGROUND_COLOR = "#eef3f6";
+      const SHOWCASE_EDGE_COLOR = "#111827";
+      const SHOWCASE_WATER_PRESET = "showcase";
+      const ROAD_FALLBACK_MODE_AUTO = "auto";
+      const ifcDepthReport = await readIfcDepthOptions();
+      const glbReport = await readGlbTilesReportOptions(ifcDepthReport);
       const visualPreset = normalizeVisualPreset(viewerConfig.visualPreset, "sketchfab");
+      const initialDisplayPreset = normalizeDisplayPreset(viewerConfig.displayPreset, "default");
       const initialNormalMode = normalizeNormalMode(viewerConfig.normalMode, "flat");
       const initialRenderScale = clampNumber(viewerConfig.renderScale, 0.5, 1.0, AUTO_RENDER_SCALE_RESTORED);
       const initialAutoRenderScale = toBool(viewerConfig.autoRenderScale, true);
       const initialBasemap = normalizeBasemap(viewerConfig.basemap, "emap5");
       const undergroundSetting = normalizeAutoBoolean(viewerConfig.underground);
-      const initialUnderground = undergroundSetting === "auto" ? glbReport.isGlbOutput : undergroundSetting;
+      const initialUnderground = undergroundSetting === "auto"
+        ? (glbReport.isGlbOutput || ifcDepthReport.needsUnderground)
+        : undergroundSetting;
       const closeViewDepthGuard = toBool(viewerConfig.closeViewDepthGuard, true);
       const cesiumBackground = normalizeCssColor(viewerConfig.backgroundColor, DEFAULT_CESIUM_BACKGROUND);
       const cesiumGlobeBase = normalizeCssColor(viewerConfig.globeBaseColor, cesiumBackground);
@@ -800,11 +877,25 @@
       const cesiumDisplayContrast = clampNumber(viewerConfig.displayContrast, 0.75, 1.4, DEFAULT_CESIUM_DISPLAY_CONTRAST);
       const cesiumShadowDarkness = clampNumber(viewerConfig.shadowDarkness, 0.0, 1.0, DEFAULT_CESIUM_SHADOW_DARKNESS);
       const cesiumShadowLift = clampNumber(viewerConfig.shadowLift, 0.0, 1.0, DEFAULT_CESIUM_SHADOW_LIFT);
-      const initialMaterialMode = normalizeMaterialMode(viewerConfig.materialMode || viewerConfig.material, "original");
+      const configuredMaterialMode = normalizeMaterialMode(viewerConfig.materialMode || viewerConfig.material, "original");
+      const initialMaterialMode = initialDisplayPreset === "autodesk" ? "autodesk" : configuredMaterialMode;
+      const initialEdgesEnabled = getQueryFlag("edges", toBool(viewerConfig.edges, true));
+      const initialEdgeMode = initialEdgesEnabled ? normalizeEdgeMode(viewerConfig.edgeMode, "clean") : "none";
+      const initialEdgeScope = normalizeEdgeScope(viewerConfig.edgeScope, "all");
+      const initialCleanEdgeRenderer = normalizeCleanEdgeRenderer(viewerConfig.cleanEdgeRenderer, DEFAULT_CLEAN_EDGE_RENDERER);
+      const configuredEdgeColor = normalizeCssColor(viewerConfig.edgeColor, DEFAULT_EDGE_COLOR);
+      const configuredEdgeOpacity = clampNumber(viewerConfig.edgeOpacity, 0.0, 1.0, DEFAULT_EDGE_OPACITY);
+      const configuredEdgeWidth = clampNumber(viewerConfig.edgeWidth, 0.5, 4.0, DEFAULT_EDGE_WIDTH);
+      const cleanEdgeUrl = String(viewerConfig.cleanEdgeUrl || DEFAULT_CLEAN_EDGE_URL).replace(/^\/+/, "");
+      const edgeHideWhileMoving = toBool(viewerConfig.edgeHideWhileMoving, true);
+      const edgeIdleDelayMs = clampNumber(viewerConfig.edgeIdleDelayMs, 0, 2000, DEFAULT_EDGE_IDLE_DELAY_MS);
       const initialAtmosphere = toBool(viewerConfig.atmosphere, visualPreset !== "sketchfab");
       const initialSun = toBool(viewerConfig.sun, visualPreset !== "sketchfab");
       const initialShadow = toBool(viewerConfig.shadow, visualPreset !== "sketchfab");
       const initialWater = toBool(viewerConfig.water, false);
+      const initialWaterPreset = normalizeWaterPreset(viewerConfig.waterPreset, initialWater ? "subtle" : "off");
+      const initialRoadSurfaceFallback = normalizeFallbackMode(viewerConfig.roadSurfaceFallback, false);
+      const initialRoadLineFallback = normalizeFallbackMode(viewerConfig.roadLineFallback, false);
       const initialTimeMinutes = getInitialTimeMinutes(viewerConfig.time);
       const initialFocus = toBool(viewerConfig.focus, false);
       const initialExplode = clampNumber(viewerConfig.explode, 0, 100, 0);
@@ -827,11 +918,29 @@
         renderScaleTarget: initialRenderScale,
         debugRenderScale: query.get("debugScale") === "1",
         visualPreset,
+        displayPreset: initialDisplayPreset,
         materialMode: initialMaterialMode,
+        edgeMode: initialEdgeMode,
+        edgeScope: initialDisplayPreset === "autodesk" ? "all" : initialEdgeScope,
+        cleanEdgeRenderer: initialCleanEdgeRenderer,
+        edgesEnabled: initialEdgesEnabled,
+        cleanEdgeUrl,
+        edgeColor: initialDisplayPreset === "autodesk" ? AUTODESK_EDGE_COLOR : configuredEdgeColor,
+        edgeOpacity: configuredEdgeOpacity,
+        edgeWidth: initialDisplayPreset === "autodesk" ? AUTODESK_EDGE_WIDTH : configuredEdgeWidth,
+        edgeHideWhileMoving,
+        edgeIdleDelayMs,
+        configuredMaterialMode,
+        configuredEdgeColor,
+        configuredEdgeOpacity,
+        configuredEdgeWidth,
         atmosphereEnabled: initialAtmosphere,
         sunEnabled: initialSun,
         shadowEnabled: initialShadow,
-        waterEnabled: initialWater,
+        waterPreset: initialWaterPreset,
+        waterEnabled: initialWater || initialWaterPreset !== "off",
+        roadSurfaceFallbackMode: initialDisplayPreset === "showcase" ? ROAD_FALLBACK_MODE_AUTO : initialRoadSurfaceFallback,
+        roadLineFallbackMode: initialDisplayPreset === "showcase" ? ROAD_FALLBACK_MODE_AUTO : initialRoadLineFallback,
         timeMinutes: initialTimeMinutes,
         nightFactor: 0,
         autoRenderScaleEnabled: initialAutoRenderScale,
@@ -854,11 +963,16 @@
         highlightTilesetPromises: { flat: null, smooth90: null, smooth: null },
         waterPrimitive: null,
         waterRenderTimer: null,
+        roadSurfaceEntity: null,
+        roadLineEntities: [],
+        ifcInfoReport: ifcDepthReport.info || null,
+        roadAid: null,
         materialShaders: { flat: null, smooth90: null, smooth: null },
         highlightShaders: { flat: null, smooth90: null, smooth: null },
         itemGroups: [],
         visibleItemGroups: [],
         itemInfoByStepId: {},
+        featureMetadataByStepId: {},
         itemLocationEntity: null,
         locatedGroupKey: null,
         focusedGroupKey: null,
@@ -869,6 +983,15 @@
         selectedFeature: null,
         selectedKey: null,
         selectedEntity: null,
+        cleanEdgeCollection: null,
+        cleanEdgeModel: null,
+        cleanEdgeModelPromise: null,
+        cleanEdgeCache: {},
+        cleanEdgeAllCache: null,
+        meshDiagnosticReport: null,
+        cleanEdgeRequestToken: 0,
+        cleanEdgeCameraHidden: false,
+        cleanEdgeIdleTimer: null,
         measurePoints: [],
         measureEntities: [],
         measureLineEntity: null,
@@ -954,11 +1077,14 @@
         window.tileset = tileset;
         applyMaterialMode(appState.materialMode, { silent: true });
         createWaterSurfaceForTileset(tileset);
+        updateRoadFallbackOverlays();
         applyEnvironmentToggles({ silent: true });
         await zoomToPrimaryTilesetArea(viewer, tileset);
+        appState.cleanEdgeCameraHidden = false;
         if (initialNormalMode !== "flat") {
           await setShadingMode(initialNormalMode);
         }
+        refreshCleanEdgeOverlay();
         status.textContent = "Loaded: " + tilesetName;
 
         const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
@@ -1102,7 +1228,10 @@
       }
 
       function setupToolPanel() {
+        syncDisplayPresetUi(appState.displayPreset);
         syncMaterialModeUi(appState.materialMode);
+        syncEdgeModeUi(appState.edgeMode, appState.edgeScope);
+        syncEdgeOpacityUi(appState.edgeOpacity);
         syncEnvironmentToggleUi();
         syncTimeOfDayUi(appState.timeMinutes);
 
@@ -1130,7 +1259,21 @@
         });
 
         materialSelect.addEventListener("change", function () {
+          appState.displayPreset = "default";
+          syncDisplayPresetUi(appState.displayPreset);
           applyMaterialMode(materialSelect.value);
+        });
+
+        displayPresetSelect.addEventListener("change", function () {
+          applyDisplayPreset(displayPresetSelect.value);
+        });
+
+        edgeModeSelect.addEventListener("change", function () {
+          setEdgeMode(edgeModeSelect.value);
+        });
+
+        edgeOpacitySlider.addEventListener("input", function () {
+          setEdgeOpacity(Number(edgeOpacitySlider.value));
         });
 
         atmosphereToggle.addEventListener("change", function () {
@@ -1150,7 +1293,26 @@
 
         waterToggle.addEventListener("change", function () {
           appState.waterEnabled = waterToggle.checked;
+          appState.waterPreset = waterToggle.checked
+            ? normalizeWaterPreset(appState.waterPreset, "showcase")
+            : "off";
           applyEnvironmentToggles();
+        });
+
+        roadSurfaceToggle.addEventListener("change", function () {
+          appState.displayPreset = "default";
+          syncDisplayPresetUi(appState.displayPreset);
+          appState.roadSurfaceFallbackMode = roadSurfaceToggle.checked ? ROAD_FALLBACK_MODE_AUTO : false;
+          updateRoadFallbackOverlays();
+          status.textContent = roadSurfaceToggle.checked ? "路面輔助：ON（展示輔助）" : "路面輔助：OFF";
+        });
+
+        roadLineToggle.addEventListener("change", function () {
+          appState.displayPreset = "default";
+          syncDisplayPresetUi(appState.displayPreset);
+          appState.roadLineFallbackMode = roadLineToggle.checked ? ROAD_FALLBACK_MODE_AUTO : false;
+          updateRoadFallbackOverlays();
+          status.textContent = roadLineToggle.checked ? "標線輔助：ON（展示輔助）" : "標線輔助：OFF";
         });
 
         timeOfDaySlider.addEventListener("input", function () {
@@ -1226,17 +1388,25 @@
         moveOutSlider.value = String(initialMoveOut);
         applyMoveOut(initialMoveOut / 100);
         syncNormalModeUi(initialNormalMode);
+        syncDisplayPresetUi(appState.displayPreset);
+        syncEdgeModeUi(appState.edgeMode, appState.edgeScope);
+        syncEdgeOpacityUi(appState.edgeOpacity);
         applyEnvironmentToggles({ silent: true });
+        syncRoadFallbackUi();
         applyTimeOfDay(appState.timeMinutes, { silent: true });
       }
 
       function applyCesiumVisualPreset(viewer) {
-        const background = Cesium.Color.fromCssColorString(appState.cesiumBackground);
+        const backgroundColor = getActiveBackgroundColor();
+        const background = Cesium.Color.fromCssColorString(backgroundColor);
         const globeBase = Cesium.Color.fromCssColorString(appState.cesiumGlobeBase);
-        document.body.style.backgroundColor = appState.cesiumBackground;
+        document.body.style.backgroundColor = backgroundColor;
         viewer.scene.backgroundColor = background;
         viewer.scene.globe.baseColor = globeBase;
         viewer.scene.highDynamicRange = true;
+        if (viewer.scene.skyBox) {
+          viewer.scene.skyBox.show = false;
+        }
         if (viewer.scene.fog) {
           viewer.scene.fog.enabled = false;
         }
@@ -1291,6 +1461,7 @@
             throw new Error("HTTP " + metadataResponse.status);
           }
           const features = await metadataResponse.json();
+          appState.featureMetadataByStepId = buildFeatureMetadataByStepId(Array.isArray(features) ? features : []);
           appState.itemInfoByStepId = await loadItemLocationInfo();
           appState.itemGroups = buildItemGroups(Array.isArray(features) ? features : [], appState.itemInfoByStepId);
           renderItemGroups();
@@ -1334,6 +1505,17 @@
           infoByStepId[stepId] = { center: center, min: min, max: max };
         });
         return infoByStepId;
+      }
+
+      function buildFeatureMetadataByStepId(features) {
+        const byStepId = {};
+        features.forEach(function (feature) {
+          const stepId = Number(feature && feature.ifc_step_id);
+          if (Number.isFinite(stepId)) {
+            byStepId[String(stepId)] = feature;
+          }
+        });
+        return byStepId;
       }
 
       function parseWgs84Point(value) {
@@ -1825,6 +2007,7 @@
           }
         }, { passive: true });
         window.addEventListener("pointerup", restoreRenderScaleAfterMove, { passive: true });
+        window.addEventListener("pointercancel", restoreRenderScaleAfterMove, { passive: true });
         canvas.addEventListener("mousemove", function (event) {
           if (event.buttons !== 0) {
             lowerRenderScaleDuringMove();
@@ -1840,6 +2023,7 @@
       function lowerRenderScaleDuringMove() {
         appState.cameraMoving = true;
         window.clearTimeout(appState.renderScaleRestoreTimer);
+        hideCleanEdgeOverlayDuringMove();
         if (appState.autoRenderScaleEnabled) {
           setActiveRenderScale(AUTO_RENDER_SCALE_MOVING);
         }
@@ -1848,6 +2032,7 @@
       function restoreRenderScaleAfterMove() {
         appState.cameraMoving = false;
         window.clearTimeout(appState.renderScaleRestoreTimer);
+        scheduleCleanEdgeOverlayRestore();
         if (!appState.autoRenderScaleEnabled) {
           setActiveRenderScale(appState.renderScaleTarget);
           return;
@@ -1857,6 +2042,33 @@
             setActiveRenderScale(AUTO_RENDER_SCALE_RESTORED);
           }
         }, 160);
+      }
+
+      function hideCleanEdgeOverlayDuringMove() {
+        if (!appState.edgeHideWhileMoving) {
+          return;
+        }
+        window.clearTimeout(appState.cleanEdgeIdleTimer);
+        appState.cleanEdgeCameraHidden = true;
+        setCleanEdgeOverlayPrimitiveVisible(false);
+      }
+
+      function scheduleCleanEdgeOverlayRestore() {
+        if (!appState.edgeHideWhileMoving) {
+          return;
+        }
+        window.clearTimeout(appState.cleanEdgeIdleTimer);
+        appState.cleanEdgeIdleTimer = window.setTimeout(function () {
+          if (appState.cameraMoving) {
+            return;
+          }
+          appState.cleanEdgeCameraHidden = false;
+          if (appState.edgeMode === "clean" && appState.edgeScope === "all") {
+            refreshCleanEdgeOverlay();
+          } else {
+            setCleanEdgeOverlayPrimitiveVisible(shouldShowCleanEdgeOverlayNow());
+          }
+        }, appState.edgeIdleDelayMs);
       }
 
       function handleMovePadPointer(event) {
@@ -2017,11 +2229,36 @@
         materialSelect.value = getMaterialConfig(mode).id;
       }
 
+      function syncDisplayPresetUi(preset) {
+        displayPresetSelect.value = normalizeDisplayPreset(preset, "default");
+      }
+
+      function syncEdgeModeUi(mode, scope) {
+        const normalizedMode = normalizeEdgeMode(mode, "clean");
+        const normalizedScope = normalizeEdgeScope(scope, "selected");
+        if (normalizedMode === "clean") {
+          edgeModeSelect.value = normalizedScope === "all" ? "cleanAll" : "cleanSelected";
+          return;
+        }
+        edgeModeSelect.value = normalizedMode;
+      }
+
+      function syncEdgeOpacityUi(value) {
+        const opacity = clampNumber(value, 0, 1, DEFAULT_EDGE_OPACITY);
+        edgeOpacitySlider.value = opacity.toFixed(2);
+        edgeOpacityValue.textContent = Math.round(opacity * 100) + "%";
+      }
+
       function syncEnvironmentToggleUi() {
         atmosphereToggle.checked = appState.atmosphereEnabled;
         sunToggle.checked = appState.sunEnabled;
         shadowToggle.checked = appState.shadowEnabled;
         waterToggle.checked = appState.waterEnabled;
+      }
+
+      function syncRoadFallbackUi() {
+        roadSurfaceToggle.checked = appState.roadSurfaceFallbackMode === ROAD_FALLBACK_MODE_AUTO;
+        roadLineToggle.checked = appState.roadLineFallbackMode === ROAD_FALLBACK_MODE_AUTO;
       }
 
       function configureMaterialLighting(viewer) {
@@ -2120,12 +2357,16 @@
       function applyEnvironmentToggles(options) {
         syncEnvironmentToggleUi();
         configureMaterialLighting(viewer);
+        applyDisplayPresetVisuals();
 
+        if (viewer.scene.skyBox) {
+          viewer.scene.skyBox.show = false;
+        }
         if (viewer.scene.skyAtmosphere) {
-          viewer.scene.skyAtmosphere.show = appState.atmosphereEnabled;
+          viewer.scene.skyAtmosphere.show = appState.displayPreset === "autodesk" ? false : appState.atmosphereEnabled;
         }
         if (viewer.scene.sun) {
-          viewer.scene.sun.show = appState.sunEnabled;
+          viewer.scene.sun.show = appState.displayPreset === "autodesk" ? false : appState.sunEnabled;
         }
         if (viewer.scene.moon) {
           viewer.scene.moon.show = false;
@@ -2152,7 +2393,8 @@
         });
 
         if (appState.waterPrimitive) {
-          appState.waterPrimitive.show = appState.waterEnabled;
+          appState.waterPrimitive.show = appState.waterEnabled && appState.displayPreset !== "autodesk";
+          applyWaterPresetToPrimitive();
         }
         setWaterAnimationEnabled(appState.waterEnabled);
 
@@ -2186,17 +2428,7 @@
         const waterMaterial = new Cesium.Material({
           fabric: {
             type: Cesium.Material.WaterType,
-            uniforms: {
-              normalMap: waterNormalMapUrl,
-              specularMap: Cesium.Material.DefaultImageId,
-              baseWaterColor: Cesium.Color.fromCssColorString("#1f6f91").withAlpha(0.58),
-              blendColor: Cesium.Color.fromCssColorString("#7dd3fc").withAlpha(0.42),
-              frequency: 900.0,
-              animationSpeed: 0.025,
-              amplitude: 2.6,
-              specularIntensity: 0.78,
-              fadeFactor: 1.0
-            }
+            uniforms: getWaterUniforms()
           }
         });
 
@@ -2204,7 +2436,7 @@
           geometryInstances: new Cesium.GeometryInstance({
             geometry: new Cesium.RectangleGeometry({
               rectangle: rectangle,
-              height: 0.15,
+              height: resolveWaterHeight(),
               vertexFormat: Cesium.EllipsoidSurfaceAppearance.VERTEX_FORMAT
             })
           }),
@@ -2219,6 +2451,258 @@
         appState.waterPrimitive.shadows = Cesium.ShadowMode.DISABLED;
         window.waterPrimitive = appState.waterPrimitive;
         return appState.waterPrimitive;
+      }
+
+      function getWaterUniforms() {
+        const preset = normalizeWaterPreset(appState.waterPreset, appState.waterEnabled ? "subtle" : "off");
+        if (preset === "showcase") {
+          return {
+            normalMap: waterNormalMapUrl,
+            specularMap: Cesium.Material.DefaultImageId,
+            baseWaterColor: Cesium.Color.fromCssColorString("#55c7e5").withAlpha(0.30),
+            blendColor: Cesium.Color.fromCssColorString("#e8ffff").withAlpha(0.36),
+            frequency: 340.0,
+            animationSpeed: 0.045,
+            amplitude: 3.2,
+            specularIntensity: 1.15,
+            fadeFactor: 1.0
+          };
+        }
+
+        return {
+          normalMap: waterNormalMapUrl,
+          specularMap: Cesium.Material.DefaultImageId,
+          baseWaterColor: Cesium.Color.fromCssColorString("#4fb3ce").withAlpha(0.22),
+          blendColor: Cesium.Color.fromCssColorString("#d7faff").withAlpha(0.18),
+          frequency: 520.0,
+          animationSpeed: 0.026,
+          amplitude: 1.9,
+          specularIntensity: 0.62,
+          fadeFactor: 1.0
+        };
+      }
+
+      function applyWaterPresetToPrimitive() {
+        const material = appState.waterPrimitive &&
+          appState.waterPrimitive.appearance &&
+          appState.waterPrimitive.appearance.material;
+        if (!material || !material.uniforms) {
+          return;
+        }
+        Object.assign(material.uniforms, getWaterUniforms());
+      }
+
+      function resolveWaterHeight() {
+        const configured = Number(viewerConfig.waterHeight);
+        if (Number.isFinite(configured)) {
+          return configured;
+        }
+        const coordinateInfo = appState.ifcInfoReport && appState.ifcInfoReport.coordinate_info;
+        const minHeight = Number(coordinateInfo && coordinateInfo.wgs84_bounds_min && coordinateInfo.wgs84_bounds_min.height);
+        const maxHeight = Number(coordinateInfo && coordinateInfo.wgs84_bounds_max && coordinateInfo.wgs84_bounds_max.height);
+        if (Number.isFinite(minHeight) && Number.isFinite(maxHeight) && minHeight < 0 && maxHeight > 0) {
+          return 0.0;
+        }
+        return 0.15;
+      }
+
+      function updateRoadFallbackOverlays() {
+        syncRoadFallbackUi();
+        clearRoadFallbackOverlays();
+
+        if (appState.displayPreset === "autodesk") {
+          return;
+        }
+
+        const needsSurface = appState.roadSurfaceFallbackMode === ROAD_FALLBACK_MODE_AUTO;
+        const needsLines = appState.roadLineFallbackMode === ROAD_FALLBACK_MODE_AUTO;
+        if (!needsSurface && !needsLines) {
+          viewer.scene.requestRender();
+          return;
+        }
+
+        const aid = getRoadAidGeometry();
+        if (!aid) {
+          status.textContent = "找不到可推估的橋面，路面/標線輔助未啟用。";
+          viewer.scene.requestRender();
+          return;
+        }
+
+        if (needsSurface) {
+          appState.roadSurfaceEntity = createRoadSurfaceFallback(aid);
+        }
+        if (needsLines) {
+          appState.roadLineEntities = createRoadLineFallback(aid);
+        }
+        viewer.scene.requestRender();
+      }
+
+      function clearRoadFallbackOverlays() {
+        if (appState.roadSurfaceEntity) {
+          viewer.entities.remove(appState.roadSurfaceEntity);
+          appState.roadSurfaceEntity = null;
+        }
+        appState.roadLineEntities.forEach(function (entity) {
+          viewer.entities.remove(entity);
+        });
+        appState.roadLineEntities = [];
+      }
+
+      function getRoadAidGeometry() {
+        if (appState.roadAid) {
+          return appState.roadAid;
+        }
+
+        const product = getBridgeDeckCandidate();
+        if (!product) {
+          return null;
+        }
+        const min = product.wgs84_bounds_min;
+        const max = product.wgs84_bounds_max;
+        const center = product.wgs84_center || {
+          lon: (Number(min.lon) + Number(max.lon)) / 2,
+          lat: (Number(min.lat) + Number(max.lat)) / 2,
+          height: (Number(min.height) + Number(max.height)) / 2
+        };
+        const height = clampNumber(
+          viewerConfig.roadSurfaceHeight,
+          -500,
+          10000,
+          Number(max.height) + 0.08
+        );
+        const centerLon = Cesium.Math.toRadians(Number(center.lon));
+        const centerLat = Cesium.Math.toRadians(Number(center.lat));
+        const lonSpan = Cesium.Math.toRadians(Number(max.lon) - Number(min.lon));
+        const latSpan = Cesium.Math.toRadians(Number(max.lat) - Number(min.lat));
+        const metersPerRadian = Cesium.Ellipsoid.WGS84.maximumRadius;
+        const eastSpan = lonSpan * metersPerRadian * Math.max(Math.cos(centerLat), 0.2);
+        const northSpan = latSpan * metersPerRadian;
+        const length = Math.max(1, Math.sqrt(eastSpan * eastSpan + northSpan * northSpan));
+        const direction = {
+          x: eastSpan / length,
+          y: northSpan / length
+        };
+        const normal = {
+          x: -direction.y,
+          y: direction.x
+        };
+        const centerCartesian = Cesium.Cartesian3.fromRadians(centerLon, centerLat, height);
+        const enu = Cesium.Transforms.eastNorthUpToFixedFrame(centerCartesian);
+        const halfLength = length * 0.47;
+        const width = clampNumber(viewerConfig.roadSurfaceWidth, 8, 80, Math.min(28, Math.max(16, length * 0.035)));
+
+        function pointAlong(offset, lateral, zOffset) {
+          return Cesium.Matrix4.multiplyByPoint(
+            enu,
+            new Cesium.Cartesian3(
+              direction.x * offset + normal.x * lateral,
+              direction.y * offset + normal.y * lateral,
+              Number(zOffset) || 0
+            ),
+            new Cesium.Cartesian3()
+          );
+        }
+
+        appState.roadAid = {
+          product,
+          height,
+          width,
+          halfLength,
+          pointAlong
+        };
+        return appState.roadAid;
+      }
+
+      function getBridgeDeckCandidate() {
+        const products = Array.isArray(appState.ifcInfoReport && appState.ifcInfoReport.products)
+          ? appState.ifcInfoReport.products
+          : [];
+        let best = null;
+        let bestScore = -Infinity;
+        products.forEach(function (product) {
+          const min = product && product.wgs84_bounds_min;
+          const max = product && product.wgs84_bounds_max;
+          if (!min || !max) {
+            return;
+          }
+          const name = String(product.name || product.object_type || "");
+          const metadata = appState.featureMetadataByStepId[String(product.ifc_step_id)] || {};
+          const materials = String(metadata.materials || (metadata.material_names || []).join(","));
+          const lonSpan = Math.abs(Number(max.lon) - Number(min.lon));
+          const latSpan = Math.abs(Number(max.lat) - Number(min.lat));
+          const heightSpan = Math.abs(Number(max.height) - Number(min.height));
+          const horizontalScore = (lonSpan + latSpan) * 100000;
+          let score = horizontalScore - heightSpan * 0.4 + Number(product.triangle_count || 0) / 10000;
+          if (/預設新材料/.test(materials)) {
+            score += 30;
+          }
+          if (/橋台|節塊|deck|bridge/i.test(name)) {
+            score += 18;
+          }
+          if (/鋼纜|一般模型|橋墩|column|cable/i.test(name)) {
+            score -= 80;
+          }
+          if (score > bestScore) {
+            best = product;
+            bestScore = score;
+          }
+        });
+        return best;
+      }
+
+      function createRoadSurfaceFallback(aid) {
+        const start = aid.pointAlong(-aid.halfLength, 0, 0.08);
+        const end = aid.pointAlong(aid.halfLength, 0, 0.08);
+        return viewer.entities.add({
+          name: "展示輔助：泊油路面",
+          properties: {
+            visual_aid: "road_surface_fallback",
+            source_ifc_step_id: aid.product.ifc_step_id
+          },
+          corridor: {
+            positions: [start, end],
+            width: aid.width,
+            height: aid.height + 0.08,
+            cornerType: Cesium.CornerType.MITERED,
+            material: Cesium.Color.fromCssColorString("#2f3437").withAlpha(0.58),
+            outline: false,
+            arcType: Cesium.ArcType.NONE
+          }
+        });
+      }
+
+      function createRoadLineFallback(aid) {
+        const entities = [];
+        const laneHalf = Math.max(2.8, Math.min(4.2, aid.width * 0.18));
+        const side = Math.max(5.6, Math.min(9.5, aid.width * 0.38));
+        const lineHeight = 0.36;
+
+        [
+          { lateral: 0, color: "#ffd166", width: 3.0 },
+          { lateral: -laneHalf, color: "#f8fafc", width: 2.0 },
+          { lateral: laneHalf, color: "#f8fafc", width: 2.0 },
+          { lateral: -side, color: "#f8fafc", width: 1.4 },
+          { lateral: side, color: "#f8fafc", width: 1.4 }
+        ].forEach(function (line) {
+          entities.push(viewer.entities.add({
+            name: "展示輔助：車道標線",
+            properties: {
+              visual_aid: "road_line_fallback",
+              source_ifc_step_id: aid.product.ifc_step_id
+            },
+            polyline: {
+              positions: [
+                aid.pointAlong(-aid.halfLength * 0.92, line.lateral, lineHeight),
+                aid.pointAlong(aid.halfLength * 0.92, line.lateral, lineHeight)
+              ],
+              width: line.width,
+              material: Cesium.Color.fromCssColorString(line.color).withAlpha(0.92),
+              arcType: Cesium.ArcType.NONE,
+              clampToGround: false
+            }
+          }));
+        });
+        return entities;
       }
 
       function hasLocalMaterialHighlights() {
@@ -2316,12 +2800,13 @@
             "    tintedColor = clamp((tintedColor - vec3(0.5)) * u_displayContrast + vec3(0.5 + u_displayBrightness), vec3(0.0), vec3(1.0));",
             "    float shadowMask = smoothstep(0.20, 0.85, 1.0 - dot(tintedColor, vec3(0.299, 0.587, 0.114)));",
             "    tintedColor = mix(tintedColor, vec3(1.0), u_shadowLift * shadowMask);",
+            "    vec3 clayDiffuse = mix(originalDiffuse, tintedColor, tintStrength);",
             "    vec3 metallicDiffuse = tintedColor * max(0.02, 1.0 - metallicStrength);",
             "    material.baseColor.rgb = mix(material.baseColor.rgb, tintedColor, tintStrength);",
-            "    material.diffuse = mix(originalDiffuse, metallicDiffuse, metallicStrength);",
-            "    material.specular = mix(material.specular, tintedColor * specularBoost, metallicStrength);",
+            "    material.diffuse = mix(clayDiffuse, metallicDiffuse, metallicStrength);",
+            "    material.specular = mix(material.specular, tintedColor * specularBoost, max(metallicStrength, tintStrength * 0.25));",
             "    material.specular = max(material.specular, tintedColor * u_reflectionBoost);",
-            "    material.roughness = clamp(mix(material.roughness, roughness, metallicStrength), 0.02, 1.0);",
+            "    material.roughness = clamp(mix(material.roughness, roughness, max(metallicStrength, tintStrength)), 0.02, 1.0);",
             "    material.roughness = min(material.roughness, u_reflectionRoughness);",
             "    material.emissive += tintedColor * (brightness + u_displayBrightness * 0.35 + u_ambientFill);",
             "}"
@@ -2437,6 +2922,146 @@
         viewer.scene.requestRender();
       }
 
+      function applyDisplayPreset(preset, options) {
+        const nextPreset = normalizeDisplayPreset(preset, "default");
+        appState.displayPreset = nextPreset;
+        syncDisplayPresetUi(nextPreset);
+
+        if (nextPreset === "autodesk") {
+          appState.edgeColor = AUTODESK_EDGE_COLOR;
+          appState.edgeOpacity = DEFAULT_EDGE_OPACITY;
+          appState.edgeWidth = AUTODESK_EDGE_WIDTH;
+          appState.edgeMode = "clean";
+          appState.edgeScope = "all";
+          appState.waterEnabled = false;
+          appState.waterPreset = "off";
+          appState.roadSurfaceFallbackMode = false;
+          appState.roadLineFallbackMode = false;
+          syncEdgeModeUi(appState.edgeMode, appState.edgeScope);
+          syncEdgeOpacityUi(appState.edgeOpacity);
+          applyMaterialMode("autodesk", { silent: true });
+        } else if (nextPreset === "showcase") {
+          appState.edgeColor = SHOWCASE_EDGE_COLOR;
+          appState.edgeOpacity = 0.72;
+          appState.edgeWidth = 1.3;
+          appState.edgeMode = "clean";
+          appState.edgeScope = "all";
+          appState.waterEnabled = true;
+          appState.waterPreset = SHOWCASE_WATER_PRESET;
+          appState.roadSurfaceFallbackMode = ROAD_FALLBACK_MODE_AUTO;
+          appState.roadLineFallbackMode = ROAD_FALLBACK_MODE_AUTO;
+          appState.atmosphereEnabled = true;
+          appState.sunEnabled = true;
+          appState.shadowEnabled = false;
+          syncEdgeModeUi(appState.edgeMode, appState.edgeScope);
+          syncEdgeOpacityUi(appState.edgeOpacity);
+          syncEnvironmentToggleUi();
+          applyMaterialMode("original", { silent: true });
+        } else {
+          appState.edgeColor = appState.configuredEdgeColor;
+          appState.edgeOpacity = appState.configuredEdgeOpacity;
+          appState.edgeWidth = appState.configuredEdgeWidth;
+          appState.edgeMode = "clean";
+          appState.edgeScope = "all";
+          appState.waterEnabled = normalizeWaterPreset(viewerConfig.waterPreset, "off") !== "off" || toBool(viewerConfig.water, false);
+          appState.waterPreset = normalizeWaterPreset(viewerConfig.waterPreset, appState.waterEnabled ? "subtle" : "off");
+          appState.roadSurfaceFallbackMode = normalizeFallbackMode(viewerConfig.roadSurfaceFallback, false);
+          appState.roadLineFallbackMode = normalizeFallbackMode(viewerConfig.roadLineFallback, false);
+          syncEdgeModeUi(appState.edgeMode, appState.edgeScope);
+          syncEdgeOpacityUi(appState.edgeOpacity);
+          applyMaterialMode("original", { silent: true });
+        }
+
+        syncRoadFallbackUi();
+        const selectedTileset = appState.selectedTilesets[appState.shadingMode] || appState.selectedTileset;
+        if (selectedTileset) {
+          updateSelectedOverlayPresentation(selectedTileset);
+        }
+        applyDisplayPresetVisuals();
+        applyEnvironmentToggles({ silent: true });
+        updateRoadFallbackOverlays();
+        refreshCleanEdgeOverlay();
+
+        if (!options || !options.silent) {
+          status.textContent = nextPreset === "autodesk"
+            ? "展示：Autodesk-like"
+            : (nextPreset === "showcase" ? "展示：美化模式（含展示輔助）" : "展示：原始模式");
+        }
+        viewer.scene.requestRender();
+      }
+
+      function getActiveBackgroundColor() {
+        return appState.displayPreset === "autodesk" ? AUTODESK_BACKGROUND_COLOR : appState.cesiumBackground;
+      }
+
+      function applyDisplayPresetVisuals() {
+        const backgroundColor = getActiveBackgroundColor();
+        document.body.style.backgroundColor = backgroundColor;
+        viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(backgroundColor);
+        if (viewer.scene.skyBox) {
+          viewer.scene.skyBox.show = false;
+        }
+        if (appState.displayPreset === "autodesk") {
+          if (viewer.scene.skyAtmosphere) {
+            viewer.scene.skyAtmosphere.show = false;
+          }
+          if (viewer.scene.sun) {
+            viewer.scene.sun.show = false;
+          }
+          if (viewer.scene.moon) {
+            viewer.scene.moon.show = false;
+          }
+          viewer.scene.globe.show = false;
+          viewer.scene.globe.depthTestAgainstTerrain = false;
+          if (appState.waterPrimitive) {
+            appState.waterPrimitive.show = false;
+          }
+          viewer.scene.requestRender();
+          return;
+        }
+        if (viewer.scene.skyAtmosphere) {
+          viewer.scene.skyAtmosphere.show = appState.atmosphereEnabled;
+        }
+        if (viewer.scene.sun) {
+          viewer.scene.sun.show = appState.sunEnabled;
+        }
+        if (viewer.scene.moon) {
+          viewer.scene.moon.show = false;
+        }
+        applyTerrainDepthPolicy(false);
+      }
+
+      function setEdgeMode(mode, options) {
+        const parsed = parseEdgeModeSelection(mode);
+        appState.edgeMode = parsed.mode;
+        appState.edgeScope = parsed.scope;
+        appState.edgesEnabled = appState.edgeMode !== "none";
+        syncEdgeModeUi(appState.edgeMode, appState.edgeScope);
+
+        const selectedTileset = appState.selectedTilesets[appState.shadingMode] || appState.selectedTileset;
+        if (selectedTileset) {
+          updateSelectedOverlayPresentation(selectedTileset);
+        }
+        refreshCleanEdgeOverlay();
+
+        if (!options || !options.silent) {
+          status.textContent = appState.edgeMode === "allTriangles"
+            ? "邊線：All Triangles（debug only）"
+            : "邊線：" + getEdgeModeLabel(appState.edgeMode, appState.edgeScope);
+        }
+        viewer.scene.requestRender();
+      }
+
+      function setEdgeOpacity(value, options) {
+        appState.edgeOpacity = clampNumber(value, 0, 1, DEFAULT_EDGE_OPACITY);
+        syncEdgeOpacityUi(appState.edgeOpacity);
+        applyCleanEdgeOverlayAppearance();
+        if (!options || !options.silent) {
+          status.textContent = "邊線透明度：" + Math.round(appState.edgeOpacity * 100) + "%";
+        }
+        viewer.scene.requestRender();
+      }
+
       async function ensureMainTileset(mode) {
         if (appState.tilesets[mode]) {
           return appState.tilesets[mode];
@@ -2470,11 +3095,10 @@
       function buildTilesetOptions(selectedOverlay) {
         const options = {
           maximumScreenSpaceError: selectedOverlay ? 4 : 8,
-          skipLevelOfDetail: false
+          skipLevelOfDetail: false,
+          enableDebugWireframe: true,
+          environmentMapOptions: { enabled: false }
         };
-        if (!selectedOverlay) {
-          options.enableDebugWireframe = true;
-        }
         if (appState.isGlbTilesOutput) {
           options.maximumScreenSpaceError = 0;
           options.cullRequestsWhileMoving = false;
@@ -2491,6 +3115,7 @@
       }
 
       function applyTilesetRuntimeOptions(tileset, selectedOverlay) {
+        disableDynamicEnvironmentMap(tileset);
         tileset.maximumScreenSpaceError = appState.isGlbTilesOutput ? 0 : (selectedOverlay ? 4 : 8);
         applyTilesetVisualPreset(tileset);
         if (!appState.isGlbTilesOutput) {
@@ -2507,6 +3132,21 @@
         }
         if ("preloadWhenHidden" in tileset) {
           tileset.preloadWhenHidden = true;
+        }
+      }
+
+      function disableDynamicEnvironmentMap(tileset) {
+        const environmentMapManager = tileset && tileset.environmentMapManager;
+        if (!environmentMapManager) {
+          return;
+        }
+        try {
+          environmentMapManager.enabled = false;
+          if ("shouldUpdate" in environmentMapManager) {
+            environmentMapManager.shouldUpdate = false;
+          }
+        } catch (error) {
+          console.warn("dynamic environment map unavailable", error);
         }
       }
 
@@ -2590,6 +3230,7 @@
             console.warn("highlight overlay unavailable", error);
           });
         }
+        refreshCleanEdgeOverlay();
 
         status.textContent = "已切換法線：" + getNormalModeLabel(mode);
         updateCloseViewDepthGuard();
@@ -2646,6 +3287,15 @@
         const guardActive = Boolean(appState.closeViewDepthGuardActive && !appState.undergroundEnabled);
         const depthBlocked = !appState.undergroundEnabled && !guardActive;
         const globe = viewer.scene.globe;
+        if (appState.displayPreset === "autodesk") {
+          globe.show = false;
+          globe.depthTestAgainstTerrain = false;
+          if (appState.waterPrimitive) {
+            appState.waterPrimitive.show = false;
+          }
+          viewer.scene.requestRender();
+          return;
+        }
         globe.show = true;
         globe.translucency.enabled = false;
         globe.translucency.frontFaceAlpha = 1.0;
@@ -2700,11 +3350,11 @@
       async function showSelectedOverlayForCondition(condition) {
         const selectedTileset = await ensureSelectedTileset();
         if (selectedTileset) {
-          selectedTileset.show = true;
-          selectedTileset.style = new Cesium.Cesium3DTileStyle(buildSelectedOverlayStyle(condition));
+          updateSelectedOverlayPresentation(selectedTileset);
           applyBaseTilesetStyle();
           applySelectedExplosion(Number(explodeSlider.value) / 100);
           applySelectedMoveOut(Number(moveOutSlider.value) / 100);
+          refreshCleanEdgeOverlay();
         }
       }
 
@@ -2749,7 +3399,8 @@
         document.body.dataset.highlightOverlay = "off";
       }
 
-      function buildSelectedOverlayStyle(condition) {
+      function buildSelectedOverlayStyle(condition, transformed) {
+        const color = transformed ? "color('#38bdf8', 0.15)" : "color('#38bdf8', 1.0)";
         return {
           show: {
             conditions: [
@@ -2757,8 +3408,335 @@
               ["true", "false"]
             ]
           },
-          color: "color('#fef08a', 1.0)"
+          color: color
         };
+      }
+
+      function updateSelectedOverlayPresentation(selectedTileset) {
+        const overlay = selectedTileset || appState.selectedTilesets[appState.shadingMode] || appState.selectedTileset;
+        if (!overlay || !appState.selectedCondition) {
+          return;
+        }
+
+        const transformed = hasSelectedTransform();
+        const allTriangles = appState.edgeMode === "allTriangles" && !transformed;
+        overlay.show = transformed || allTriangles;
+        overlay.maximumScreenSpaceError = transformed ? 2 : 4;
+        overlay.style = new Cesium.Cesium3DTileStyle(buildSelectedOverlayStyle(appState.selectedCondition, transformed));
+        setTilesetDebugWireframe(overlay, allTriangles);
+      }
+
+      function refreshCleanEdgeOverlay() {
+        if (!appState.edgesEnabled || appState.edgeMode !== "clean" || hasSelectedTransform()) {
+          clearCleanEdgeOverlay();
+          return;
+        }
+        if (appState.edgeScope === "all") {
+          clearCleanEdgePolylineOverlay({ keepToken: true });
+          if (appState.cleanEdgeRenderer === "jsonPolyline") {
+            hideCleanEdgeOverlayModel();
+            showCleanEdgeOverlayForAllJson().catch(function (error) {
+              console.warn("export-time JSON clean edge overlay unavailable", error);
+              showCleanEdgeOverlayForAll().catch(function (fallbackError) {
+                console.warn("export-time clean edge GLB fallback unavailable", fallbackError);
+              });
+            });
+            return;
+          }
+          showCleanEdgeOverlayForAll().catch(function (error) {
+            console.warn("export-time clean edge overlay unavailable", error);
+          });
+          return;
+        }
+        hideCleanEdgeOverlayModel();
+        if (!appState.selectedFeature) {
+          clearCleanEdgeOverlay();
+          return;
+        }
+        showCleanEdgeOverlayForFeature(appState.selectedFeature).catch(function (error) {
+          console.warn("clean edge overlay unavailable", error);
+        });
+      }
+
+      async function showCleanEdgeOverlayForFeature(feature) {
+        if (appState.edgeMode !== "clean" || hasSelectedTransform()) {
+          clearCleanEdgeOverlay();
+          return;
+        }
+
+        const stepId = getNumericFeatureProperty(feature, "ifc_step_id");
+        if (!Number.isFinite(stepId)) {
+          clearCleanEdgeOverlay();
+          return;
+        }
+
+        const token = ++appState.cleanEdgeRequestToken;
+        const edgeFile = await loadCleanEdgeFile(stepId);
+        if (token !== appState.cleanEdgeRequestToken || appState.edgeMode !== "clean" || hasSelectedTransform()) {
+          return;
+        }
+
+        renderCleanEdgeOverlay(edgeFile);
+      }
+
+      async function showCleanEdgeOverlayForAllJson() {
+        const token = ++appState.cleanEdgeRequestToken;
+        const edgeFile = await loadAllCleanEdgeFiles();
+        if (token !== appState.cleanEdgeRequestToken || appState.edgeMode !== "clean" || appState.edgeScope !== "all" || hasSelectedTransform()) {
+          return;
+        }
+
+        renderCleanEdgeOverlay(edgeFile);
+      }
+
+      async function showCleanEdgeOverlayForAll() {
+        const token = ++appState.cleanEdgeRequestToken;
+        const model = await loadCleanEdgeOverlayModel();
+        if (token !== appState.cleanEdgeRequestToken || appState.edgeMode !== "clean" || appState.edgeScope !== "all" || hasSelectedTransform()) {
+          return;
+        }
+
+        if (model) {
+          applyCleanEdgeOverlayAppearance();
+          model.show = shouldShowCleanEdgeOverlayNow();
+          viewer.scene.requestRender();
+        }
+      }
+
+      async function loadCleanEdgeOverlayModel() {
+        if (!appState.edgesEnabled || !appState.cleanEdgeUrl) {
+          return null;
+        }
+        if (appState.cleanEdgeModel) {
+          return appState.cleanEdgeModel;
+        }
+        if (appState.cleanEdgeModelPromise) {
+          return appState.cleanEdgeModelPromise;
+        }
+
+        const url = "./" + appState.cleanEdgeUrl;
+        const options = {
+          url,
+          modelMatrix: getTilesetRootTransform(),
+          allowPicking: false,
+          show: false,
+          environmentMapOptions: { enabled: false }
+        };
+        appState.cleanEdgeModelPromise = (async function () {
+          const model = Cesium.Model.fromGltfAsync
+            ? await Cesium.Model.fromGltfAsync(options)
+            : Cesium.Model.fromGltf(options);
+          if (!Cesium.Model.fromGltfAsync && model.readyPromise) {
+            await model.readyPromise;
+          }
+          disableDynamicEnvironmentMap(model);
+          appState.cleanEdgeModel = viewer.scene.primitives.add(model);
+          applyCleanEdgeOverlayAppearance();
+          return appState.cleanEdgeModel;
+        }()).catch(function (error) {
+          appState.cleanEdgeModelPromise = null;
+          if (/404|not found/i.test(String(error && error.message || error))) {
+            console.warn("clean_edges.glb not found; run a fresh export for export-time clean edges");
+            return null;
+          }
+          throw error;
+        });
+
+        return appState.cleanEdgeModelPromise;
+      }
+
+      async function loadCleanEdgeFile(stepId) {
+        const key = String(Math.trunc(stepId));
+        if (appState.cleanEdgeCache[key]) {
+          return appState.cleanEdgeCache[key];
+        }
+
+        const response = await fetch("./clean_edges/edges_" + encodeURIComponent(key) + ".json");
+        if (!response.ok) {
+          throw new Error("HTTP " + response.status + " clean_edges/edges_" + key + ".json");
+        }
+
+        const edgeFile = await response.json();
+        appState.cleanEdgeCache[key] = edgeFile;
+        return edgeFile;
+      }
+
+      async function loadAllCleanEdgeFiles() {
+        if (appState.cleanEdgeAllCache) {
+          return appState.cleanEdgeAllCache;
+        }
+
+        const report = await loadMeshDiagnosticReport();
+        const products = Array.isArray(report && report.products) ? report.products : [];
+        const edgeFiles = products
+          .map(function (product) {
+            return product && product.clean_edge_file;
+          })
+          .filter(Boolean);
+        const files = await Promise.all(edgeFiles.map(function (file) {
+          return fetch("./" + String(file).replace(/^\/+/, "")).then(function (response) {
+            if (!response.ok) {
+              throw new Error("HTTP " + response.status + " " + file);
+            }
+            return response.json();
+          });
+        }));
+
+        const combined = {
+          coordinate_space: "tileset-local",
+          edges: []
+        };
+        files.forEach(function (file) {
+          if (Array.isArray(file && file.edges)) {
+            combined.edges = combined.edges.concat(file.edges);
+          }
+        });
+        appState.cleanEdgeAllCache = combined;
+        return combined;
+      }
+
+      async function loadMeshDiagnosticReport() {
+        if (appState.meshDiagnosticReport) {
+          return appState.meshDiagnosticReport;
+        }
+
+        const response = await fetch("./mesh_diagnostic_report.json");
+        if (!response.ok) {
+          throw new Error("HTTP " + response.status + " mesh_diagnostic_report.json");
+        }
+
+        appState.meshDiagnosticReport = await response.json();
+        return appState.meshDiagnosticReport;
+      }
+
+      function renderCleanEdgeOverlay(edgeFile) {
+        clearCleanEdgePolylineOverlay({ keepToken: true });
+        const edges = Array.isArray(edgeFile && edgeFile.edges) ? edgeFile.edges : [];
+        if (!edges.length) {
+          return;
+        }
+
+        const collection = new Cesium.PolylineCollection({
+          modelMatrix: getTilesetRootTransform()
+        });
+        const material = Cesium.Material.fromType("Color", {
+          color: getCleanEdgeColor()
+        });
+        edges.forEach(function (edge) {
+          if (!isPoint3(edge.start) || !isPoint3(edge.end)) {
+            return;
+          }
+          collection.add({
+            positions: [
+              new Cesium.Cartesian3(edge.start[0], edge.start[1], edge.start[2]),
+              new Cesium.Cartesian3(edge.end[0], edge.end[1], edge.end[2])
+            ],
+            width: appState.edgeWidth || DEFAULT_EDGE_WIDTH,
+            material: material
+          });
+        });
+
+        if (collection.length === 0) {
+          return;
+        }
+
+        appState.cleanEdgeCollection = viewer.scene.primitives.add(collection);
+        appState.cleanEdgeCollection.show = shouldShowCleanEdgeOverlayNow();
+        viewer.scene.requestRender();
+      }
+
+      function clearCleanEdgeOverlay(options) {
+        if (!options || !options.keepToken) {
+          appState.cleanEdgeRequestToken += 1;
+        }
+        clearCleanEdgePolylineOverlay({ keepToken: true });
+        hideCleanEdgeOverlayModel();
+      }
+
+      function clearCleanEdgePolylineOverlay(options) {
+        if (!options || !options.keepToken) {
+          appState.cleanEdgeRequestToken += 1;
+        }
+        if (!appState.cleanEdgeCollection) {
+          return;
+        }
+        try {
+          viewer.scene.primitives.remove(appState.cleanEdgeCollection);
+        } catch (error) {
+          console.warn("clean edge overlay cleanup failed", error);
+        }
+        appState.cleanEdgeCollection = null;
+      }
+
+      function hideCleanEdgeOverlayModel() {
+        if (appState.cleanEdgeModel) {
+          appState.cleanEdgeModel.show = false;
+        }
+      }
+
+      function shouldShowCleanEdgeOverlayNow() {
+        return appState.edgesEnabled &&
+          appState.edgeMode === "clean" &&
+          !appState.cleanEdgeCameraHidden &&
+          !hasSelectedTransform();
+      }
+
+      function setCleanEdgeOverlayPrimitiveVisible(visible) {
+        if (appState.cleanEdgeModel) {
+          appState.cleanEdgeModel.show = visible;
+        }
+        if (appState.cleanEdgeCollection) {
+          appState.cleanEdgeCollection.show = visible;
+        }
+        viewer.scene.requestRender();
+      }
+
+      function getCleanEdgeColor() {
+        return Cesium.Color
+          .fromCssColorString(appState.edgeColor || DEFAULT_EDGE_COLOR)
+          .withAlpha(clampNumber(appState.edgeOpacity, 0, 1, DEFAULT_EDGE_OPACITY));
+      }
+
+      function applyCleanEdgeOverlayAppearance() {
+        const color = getCleanEdgeColor();
+        if (appState.cleanEdgeModel) {
+          appState.cleanEdgeModel.color = color;
+          if (Cesium.ColorBlendMode) {
+            appState.cleanEdgeModel.colorBlendMode = Cesium.ColorBlendMode.MIX;
+            appState.cleanEdgeModel.colorBlendAmount = 1.0;
+          }
+        }
+        if (appState.cleanEdgeCollection) {
+          const material = Cesium.Material.fromType("Color", { color });
+          for (let i = 0; i < appState.cleanEdgeCollection.length; i += 1) {
+            const line = appState.cleanEdgeCollection.get(i);
+            line.material = material;
+            line.width = appState.edgeWidth || DEFAULT_EDGE_WIDTH;
+          }
+        }
+      }
+
+      function getTilesetRootTransform() {
+        const tileset = appState.tileset;
+        const root = tileset && tileset.root;
+        return (root && (root.computedTransform || root.transform)) || Cesium.Matrix4.IDENTITY;
+      }
+
+      function getNumericFeatureProperty(feature, name) {
+        if (!feature || typeof feature.getProperty !== "function") {
+          return Number.NaN;
+        }
+        const value = feature.getProperty(name);
+        const numeric = Number(value);
+        return Number.isFinite(numeric) ? numeric : Number.NaN;
+      }
+
+      function isPoint3(value) {
+        return Array.isArray(value) &&
+          value.length === 3 &&
+          Number.isFinite(Number(value[0])) &&
+          Number.isFinite(Number(value[1])) &&
+          Number.isFinite(Number(value[2]));
       }
 
       function buildHighlightedOverlayStyle(condition) {
@@ -2791,7 +3769,7 @@
         const style = {};
         const hiddenConditions = [];
         const highlightedCondition = buildHighlightedItemCondition();
-        if (appState.selectedCondition) {
+        if (appState.selectedCondition && hasSelectedTransform()) {
           hiddenConditions.push([appState.selectedCondition, "false"]);
         }
         if (highlightedCondition) {
@@ -2853,6 +3831,7 @@
 
       function clearFocusDisplay() {
         appState.selectedCondition = "";
+        clearCleanEdgeOverlay();
         setWireframeEnabled(false);
         Object.keys(appState.selectedTilesets).forEach(function (mode) {
           const selectedTileset = appState.selectedTilesets[mode];
@@ -2860,6 +3839,7 @@
             selectedTileset.show = false;
             selectedTileset.style = undefined;
             selectedTileset.maximumScreenSpaceError = 4;
+            setTilesetDebugWireframe(selectedTileset, false);
           }
           if (appState.selectedShaders[mode]) {
             appState.selectedShaders[mode].setUniform("u_explodeDistance", 0.0);
@@ -2875,7 +3855,10 @@
       }
 
       function setWireframeEnabled(enabled) {
-        const tileset = appState.tileset;
+        setTilesetDebugWireframe(appState.tileset, enabled);
+      }
+
+      function setTilesetDebugWireframe(tileset, enabled) {
         if (!tileset) {
           return;
         }
@@ -2886,6 +3869,10 @@
         } catch (error) {
           console.warn("debugWireframe unavailable", error);
         }
+      }
+
+      function hasSelectedTransform() {
+        return (Number(explodeSlider.value) || 0) > 0 || (Number(moveOutSlider.value) || 0) > 0;
       }
 
       function showFeatureInfo(feature) {
@@ -3090,8 +4077,10 @@
         }
 
         if (selectedTileset) {
-          selectedTileset.maximumScreenSpaceError = (value > 0 || appState.moveOutAmount > 0) ? 2 : 4;
+          updateSelectedOverlayPresentation(selectedTileset);
         }
+        refreshCleanEdgeOverlay();
+        applyBaseTilesetStyle();
       }
 
       function applyMoveOut(value) {
@@ -3124,8 +4113,10 @@
         }
 
         if (selectedTileset) {
-          selectedTileset.maximumScreenSpaceError = (value > 0 || Number(explodeSlider.value) > 0) ? 2 : 4;
+          updateSelectedOverlayPresentation(selectedTileset);
         }
+        refreshCleanEdgeOverlay();
+        applyBaseTilesetStyle();
       }
 
       function addMeasurePoint(screenPosition) {
@@ -3431,11 +4422,25 @@
           explode: ["explode"],
           moveOut: ["moveOut", "move-out"],
           moveDirection: ["moveDirection", "move-direction"],
+          displayPreset: ["displayPreset", "display-preset", "display"],
           materialMode: ["materialMode", "material-mode", "material"],
+          edges: ["edges"],
+          cleanEdgeUrl: ["cleanEdgeUrl", "clean-edge-url", "edgeUrl", "edge-url"],
+          cleanEdgeRenderer: ["cleanEdgeRenderer", "clean-edge-renderer", "edgeRenderer", "edge-renderer"],
+          edgeMode: ["edgeMode", "edge-mode", "edge"],
+          edgeScope: ["edgeScope", "edge-scope"],
+          edgeColor: ["edgeColor", "edge-color"],
+          edgeOpacity: ["edgeOpacity", "edge-opacity"],
+          edgeWidth: ["edgeWidth", "edge-width"],
+          edgeHideWhileMoving: ["edgeHideWhileMoving", "edge-hide-while-moving"],
+          edgeIdleDelayMs: ["edgeIdleDelayMs", "edge-idle-delay-ms"],
           atmosphere: ["atmosphere"],
           sun: ["sun"],
           shadow: ["shadow"],
           water: ["water"],
+          waterPreset: ["waterPreset", "water-preset"],
+          roadSurfaceFallback: ["roadSurfaceFallback", "road-surface-fallback", "roadSurface", "road-surface"],
+          roadLineFallback: ["roadLineFallback", "road-line-fallback", "roadLines", "road-lines"],
           time: ["time", "timeOfDay", "time-of-day"],
           closeViewDepthGuard: ["closeViewDepthGuard", "close-view-depth-guard", "depthGuard", "depth-guard"],
           backgroundColor: ["backgroundColor", "background-color", "bg", "bgColor", "bg-color"],
@@ -3494,6 +4499,126 @@
         return materialModes[normalized] ? normalized : fallback;
       }
 
+      function normalizeDisplayPreset(value, fallback) {
+        const normalized = String(value || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[\s_-]/g, "");
+        if (normalized === "autodesk" || normalized === "autodesklike" || normalized === "forge" || normalized === "viewer") {
+          return "autodesk";
+        }
+        if (normalized === "showcase" || normalized === "beauty" || normalized === "demo" || normalized === "presentation") {
+          return "showcase";
+        }
+        if (normalized === "default" || normalized === "original" || normalized === "normal" || normalized === "0") {
+          return "default";
+        }
+        return fallback;
+      }
+
+      function normalizeCleanEdgeRenderer(value, fallback) {
+        const normalized = String(value || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[\s_-]/g, "");
+        if (normalized === "json" || normalized === "jsonpolyline" || normalized === "polyline") {
+          return "jsonPolyline";
+        }
+        if (normalized === "glb" || normalized === "gltf" || normalized === "model") {
+          return "glb";
+        }
+        return fallback;
+      }
+
+      function normalizeWaterPreset(value, fallback) {
+        const normalized = String(value || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[\s_-]/g, "");
+        if (normalized === "showcase" || normalized === "demo" || normalized === "strong") {
+          return "showcase";
+        }
+        if (normalized === "subtle" || normalized === "soft" || normalized === "on" || normalized === "1" || normalized === "true") {
+          return "subtle";
+        }
+        if (normalized === "off" || normalized === "none" || normalized === "0" || normalized === "false") {
+          return "off";
+        }
+        return fallback;
+      }
+
+      function normalizeFallbackMode(value, fallback) {
+        if (typeof value === "boolean") {
+          return value ? ROAD_FALLBACK_MODE_AUTO : false;
+        }
+        const normalized = String(value || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[\s_-]/g, "");
+        if (normalized === "auto" || normalized === "on" || normalized === "1" || normalized === "true" || normalized === "yes") {
+          return ROAD_FALLBACK_MODE_AUTO;
+        }
+        if (normalized === "off" || normalized === "none" || normalized === "0" || normalized === "false" || normalized === "no") {
+          return false;
+        }
+        return fallback;
+      }
+
+      function normalizeEdgeMode(value, fallback) {
+        const normalized = String(value || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[\s_-]/g, "");
+        if (normalized === "none" || normalized === "off" || normalized === "0") {
+          return "none";
+        }
+        if (normalized === "alltriangles" || normalized === "triangles" || normalized === "debug" || normalized === "wireframe") {
+          return "allTriangles";
+        }
+        if (normalized === "clean" || normalized === "cleanselected" || normalized === "cleanall" || normalized === "crease" || normalized === "boundary" || normalized === "1") {
+          return "clean";
+        }
+        return fallback;
+      }
+
+      function normalizeEdgeScope(value, fallback) {
+        const normalized = String(value || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[\s_-]/g, "");
+        if (normalized === "all" || normalized === "cleanall" || normalized === "global") {
+          return "all";
+        }
+        if (normalized === "selected" || normalized === "select" || normalized === "cleanselected" || normalized === "picked") {
+          return "selected";
+        }
+        return fallback;
+      }
+
+      function parseEdgeModeSelection(value) {
+        const normalized = String(value || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[\s_-]/g, "");
+        if (normalized === "cleanall") {
+          return { mode: "clean", scope: "all" };
+        }
+        if (normalized === "cleanselected" || normalized === "clean") {
+          return { mode: "clean", scope: "selected" };
+        }
+        if (normalized === "alltriangles" || normalized === "triangles" || normalized === "debug" || normalized === "wireframe") {
+          return { mode: "allTriangles", scope: appState.edgeScope || "selected" };
+        }
+        return { mode: normalizeEdgeMode(value, "none"), scope: appState.edgeScope || "selected" };
+      }
+
+      function getEdgeModeLabel(mode, scope) {
+        if (mode === "clean") {
+          return normalizeEdgeScope(scope, "selected") === "all" ? "cleanAll" : "cleanSelected";
+        }
+        return mode === "none" ? "無" : "All Triangles（debug only）";
+      }
+
       function normalizeBasemap(value, fallback) {
         const normalized = String(value || "")
           .trim()
@@ -3535,6 +4660,9 @@
 
       function normalizeVisualPreset(value, fallback) {
         const normalized = String(value || "").trim().toLowerCase().replace(/[\s_-]/g, "");
+        if (normalized === "sunny" || normalized === "daylight" || normalized === "clearday") {
+          return "sunny";
+        }
         if (normalized === "sketchfab" || normalized === "sf") {
           return "sketchfab";
         }
@@ -3605,7 +4733,10 @@
         return fallback;
       }
 
-      async function readGlbTilesReportOptions() {
+      async function readGlbTilesReportOptions(ifcDepthReport) {
+        if (ifcDepthReport && ifcDepthReport.hasIfcInfo) {
+          return { isGlbOutput: false };
+        }
         try {
           const response = await fetch("./glb_3dtiles_report.json", { cache: "no-store" });
           if (!response.ok) {
@@ -3615,6 +4746,25 @@
           return { isGlbOutput: true };
         } catch (error) {
           return { isGlbOutput: false };
+        }
+      }
+
+      async function readIfcDepthOptions() {
+        try {
+          const response = await fetch("./ifc_info.json", { cache: "no-store" });
+          if (!response.ok) {
+            return { hasIfcInfo: false, needsUnderground: false };
+          }
+          const info = await response.json();
+          const coordinateInfo = info && info.coordinate_info;
+          const minHeight = Number(coordinateInfo && coordinateInfo.wgs84_bounds_min && coordinateInfo.wgs84_bounds_min.height);
+          const maxHeight = Number(coordinateInfo && coordinateInfo.wgs84_bounds_max && coordinateInfo.wgs84_bounds_max.height);
+          if (!Number.isFinite(minHeight) || !Number.isFinite(maxHeight)) {
+            return { hasIfcInfo: true, needsUnderground: false };
+          }
+          return { hasIfcInfo: true, needsUnderground: minHeight < -0.5, info: info };
+        } catch (error) {
+          return { hasIfcInfo: false, needsUnderground: false };
         }
       }
 
