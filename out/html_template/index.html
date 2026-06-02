@@ -821,7 +821,8 @@
       const DEFAULT_EDGE_OPACITY = 0.65;
       const DEFAULT_EDGE_WIDTH = 1.0;
       const DEFAULT_CLEAN_EDGE_URL = "clean_edges.glb";
-      const DEFAULT_CLEAN_EDGE_RENDERER = "jsonPolyline";
+      const DEFAULT_CLEAN_EDGE_RENDERER = "glb";
+      const DEFAULT_CLEAN_EDGE_JSON_MAX_EDGES = 8000;
       const DEFAULT_EDGE_IDLE_DELAY_MS = 300;
       const AUTODESK_EDGE_COLOR = "#000000";
       const AUTODESK_EDGE_WIDTH = 1.0;
@@ -883,6 +884,12 @@
       const initialEdgeMode = initialEdgesEnabled ? normalizeEdgeMode(viewerConfig.edgeMode, "clean") : "none";
       const initialEdgeScope = normalizeEdgeScope(viewerConfig.edgeScope, "all");
       const initialCleanEdgeRenderer = normalizeCleanEdgeRenderer(viewerConfig.cleanEdgeRenderer, DEFAULT_CLEAN_EDGE_RENDERER);
+      const cleanEdgeJsonMaxEdges = clampNumber(
+        viewerConfig.cleanEdgeJsonMaxEdges,
+        0,
+        1000000,
+        DEFAULT_CLEAN_EDGE_JSON_MAX_EDGES
+      );
       const configuredEdgeColor = normalizeCssColor(viewerConfig.edgeColor, DEFAULT_EDGE_COLOR);
       const configuredEdgeOpacity = clampNumber(viewerConfig.edgeOpacity, 0.0, 1.0, DEFAULT_EDGE_OPACITY);
       const configuredEdgeWidth = clampNumber(viewerConfig.edgeWidth, 0.5, 4.0, DEFAULT_EDGE_WIDTH);
@@ -923,6 +930,7 @@
         edgeMode: initialEdgeMode,
         edgeScope: (initialDisplayPreset === "autodesk" || initialDisplayPreset === "showcase") ? "all" : initialEdgeScope,
         cleanEdgeRenderer: initialCleanEdgeRenderer,
+        cleanEdgeJsonMaxEdges,
         edgesEnabled: initialEdgesEnabled,
         cleanEdgeUrl,
         edgeColor: initialDisplayPreset === "autodesk"
@@ -3483,7 +3491,19 @@
 
       async function showCleanEdgeOverlayForAllJson() {
         const token = ++appState.cleanEdgeRequestToken;
-        const edgeFile = await loadAllCleanEdgeFiles();
+        const report = await loadMeshDiagnosticReport();
+        const edgeCount = getCleanEdgeCountFromReport(report);
+        if (edgeCount > appState.cleanEdgeJsonMaxEdges) {
+          console.warn(
+            "jsonPolyline clean edge overlay skipped: " + edgeCount +
+            " edges exceeds cleanEdgeJsonMaxEdges=" + appState.cleanEdgeJsonMaxEdges
+          );
+          showCleanEdgeOverlayForAll().catch(function (fallbackError) {
+            console.warn("export-time clean edge GLB fallback unavailable", fallbackError);
+          });
+          return;
+        }
+        const edgeFile = await loadAllCleanEdgeFiles(report);
         if (token !== appState.cleanEdgeRequestToken || appState.edgeMode !== "clean" || appState.edgeScope !== "all" || hasSelectedTransform()) {
           return;
         }
@@ -3563,12 +3583,12 @@
         return edgeFile;
       }
 
-      async function loadAllCleanEdgeFiles() {
+      async function loadAllCleanEdgeFiles(report) {
         if (appState.cleanEdgeAllCache) {
           return appState.cleanEdgeAllCache;
         }
 
-        const report = await loadMeshDiagnosticReport();
+        report = report || await loadMeshDiagnosticReport();
         const products = Array.isArray(report && report.products) ? report.products : [];
         const edgeFiles = products
           .map(function (product) {
@@ -3595,6 +3615,22 @@
         });
         appState.cleanEdgeAllCache = combined;
         return combined;
+      }
+
+      function getCleanEdgeCountFromReport(report) {
+        const summaryCount = Number(report && report.summary && report.summary.clean_edge_count);
+        if (Number.isFinite(summaryCount)) {
+          return summaryCount;
+        }
+        const products = Array.isArray(report && report.products) ? report.products : [];
+        return products.reduce(function (total, product) {
+          const value = Number(product && (
+            product.clean_edge_count ||
+            product.clean_edges_count ||
+            product.edge_count
+          ));
+          return total + (Number.isFinite(value) ? value : 0);
+        }, 0);
       }
 
       async function loadMeshDiagnosticReport() {
@@ -4431,6 +4467,7 @@
           edges: ["edges"],
           cleanEdgeUrl: ["cleanEdgeUrl", "clean-edge-url", "edgeUrl", "edge-url"],
           cleanEdgeRenderer: ["cleanEdgeRenderer", "clean-edge-renderer", "edgeRenderer", "edge-renderer"],
+          cleanEdgeJsonMaxEdges: ["cleanEdgeJsonMaxEdges", "clean-edge-json-max-edges", "edgeJsonMaxEdges", "edge-json-max-edges"],
           edgeMode: ["edgeMode", "edge-mode", "edge"],
           edgeScope: ["edgeScope", "edge-scope"],
           edgeColor: ["edgeColor", "edge-color"],

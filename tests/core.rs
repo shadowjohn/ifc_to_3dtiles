@@ -30,7 +30,7 @@ fn cesium_template_disables_dynamic_environment_maps_without_disabling_lighting(
 }
 
 #[test]
-fn cesium_template_exposes_showcase_visual_aids_and_json_clean_edges() {
+fn cesium_template_exposes_showcase_visual_aids_and_glb_clean_edges_with_json_fallback() {
     let html = std::fs::read_to_string(Path::new("out").join("html_template").join("index.html"))
         .expect("cesium html template");
     let config =
@@ -42,12 +42,16 @@ fn cesium_template_exposes_showcase_visual_aids_and_json_clean_edges() {
     assert!(config.contains("roadSurfaceFallback: false"));
     assert!(config.contains("roadLineFallback: false"));
     assert!(config.contains("waterPreset: \"off\""));
-    assert!(config.contains("cleanEdgeRenderer: \"jsonPolyline\""));
+    assert!(config.contains("cleanEdgeRenderer: \"glb\""));
+    assert!(config.contains("cleanEdgeJsonMaxEdges: 8000"));
 
     assert!(html.contains("<option value=\"showcase\">展示美化</option>"));
     assert!(html.contains("id=\"roadSurfaceToggle\""));
     assert!(html.contains("id=\"roadLineToggle\""));
     assert!(html.contains("showCleanEdgeOverlayForAllJson"));
+    assert!(html.contains("DEFAULT_CLEAN_EDGE_JSON_MAX_EDGES"));
+    assert!(html.contains("getCleanEdgeCountFromReport"));
+    assert!(html.contains("edgeCount > appState.cleanEdgeJsonMaxEdges"));
     assert!(html.contains("createRoadSurfaceFallback"));
     assert!(html.contains("createRoadLineFallback"));
     assert!(html.contains("resolveWaterHeight"));

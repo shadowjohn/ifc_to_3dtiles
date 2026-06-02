@@ -6,7 +6,8 @@ window.IFC_VIEWER_CONFIG = {
     normalMode: "flat",            // flat | smooth90 | smooth
     edges: true,
     cleanEdgeUrl: "clean_edges.glb",
-    cleanEdgeRenderer: "jsonPolyline", // jsonPolyline | glb
+    cleanEdgeRenderer: "glb",      // glb | jsonPolyline; jsonPolyline is for small/debug overlays
+    cleanEdgeJsonMaxEdges: 8000,   // guard for jsonPolyline all-edge debug overlay
     edgeMode: "clean",             // none | clean | allTriangles
     edgeScope: "all",              // selected | all
     edgeColor: "#000000",

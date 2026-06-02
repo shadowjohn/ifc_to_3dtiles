@@ -1,5 +1,21 @@
 # history.md
 
+## 2026-06-02 clean edge GLB 預設確認
+
+- 使用者確認 `clean_edges.glb` 仍要轉出並保留，作為 export-time clean edge buffer，是合理的 Phase A 做法。
+- Viewer 預設改以 `cleanEdgeRenderer: "glb"` 載入 `clean_edges.glb`；JSON `cleanAll` 僅保留給小量資料 / debug fallback。
+- 金門橋約 25k+ clean edge 若一次用 Cesium runtime JSON polyline 畫出會卡死，因此 JSON cleanAll 必須 guarded，避免預設路徑讓 Cesium 一次建立過多 polyline。
+- 本決策不修改原始 GLB mesh / IFC 幾何，只調整 clean edge overlay 的預設載入策略與測試覆蓋。
+
+## 2026-06-02 金門橋 RVT 材質貼圖調查
+
+- 以 `CJ02-金門大橋_F03_20260602test.ifc` 與 `.rvt` 重新匯出測試，確認橋面 feature 的 metadata/material 已含 `瀝青，瀝青`、`預設新材料`。
+- Revit 內材料外觀有 `test_road.png`；但 Revit IFC export 只把它輸出成產品屬性 `識別資料 / 影像 = test_road.png`，IFC entity 中沒有 `IFCIMAGETEXTURE`、`IFCSURFACESTYLEWITHTEXTURES`、`IFCTEXTURECOORDINATE`。
+- 目前 GLB 也沒有 `images` / `textures` / `samplers`，所以不是 viewer 漏顯貼圖，而是 IFC -> GLB 階段沒有真正 texture + UV 可用。
+- 後續若要展示路面貼圖，可考慮「屬性影像 fallback」：用 `影像=test_road.png` 找到材質圖片，對該 product 生成展示用 planar UV/材質；但需標示為 visual aid，不等同 IFC 原生貼圖還原。
+- 使用者手動匯出的 `IFC4X3_ADD2` 版本仍沒有 texture/image/UV entity，且沒有 `test_road.png` / `影像` 屬性；轉檔後 `style_item_count=0`、6 個 feature 全部使用 fallback 顏色。這版比 bridge 匯出的 IFC2x3CV2 更不利於材質追蹤。
+- 第二次手動匯出 IFC4X3 後重測：仍無 `.png` / `test_road` / texture entity，轉檔可正常完成並載入 viewer，但 GLB `images/textures/samplers` 仍為 0。
+
 ## 2026-05-19
 
 ### RVT -> IFC -> GLB
