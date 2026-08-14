@@ -1,5 +1,19 @@
 # history.md
 
+## 2026-08-14 研究接續：驗證工具可攜性缺口
+
+- `cargo test` 目前全數通過（155 個單元／契約測試，另含 1 個 gated RVT integration test）。
+- `tools/verify_index_page.ps1` 的預設 `ViewerDir` 與 `ProjectRoot` 仍硬編碼為舊的 `C:\Users\stw_s\Desktop\ifc_to_3dtiles`，直接依 README 的指令執行會在目前工作區找不到 `index.html`。
+- 即使明確傳入目前的 `out\html_template` 與專案根目錄，檢查器仍要求已移除的 `buildBaseSelectionStyle` 字串；實際 viewer 以 `setFocusEnabled(false)`、`applySelectionStyle()` 與 `clearFocusDisplay()` 保留焦點 OFF 選取行為，故為 stale static contract，不是功能缺失。
+- 此問題只影響驗證工具的預設路徑，不代表 IFC/RVT 轉檔失敗；後續修正應改用相對於 `$PSScriptRoot` 的專案根目錄，並保留參數覆寫。
+
+## 2026-08-14 淡江大橋物件 library 分層原則
+
+- IFC -> 3D Tiles converter 必須保持通用，不掃描或硬編碼淡江大橋、甲方交付路徑、DGN 檔名或構件名稱。
+- 淡江大橋專案另設物件管理層，負責盤點多版本 IFC/DGN 交付、保留來源追溯、管理「阻泥器／鋼索」等構件行為 library，並在每次輸入 IFC 時解析為 converter 可消費的通用規則檔。
+- converter 只負責套用已解析、可稽核的本次 IFC feature 規則並回報命中／未命中；project layer 再利用報表處理跨版本 GlobalId 漂移與人工確認。
+- 已定案的設計規格見 `docs/superpowers/specs/2026-08-14-djb-object-registry-normal-library-design.md`：跨版本 library 主鍵採 `(model_asset, dgn_element)`，本次 IFC 則解析為 `global_id`；未命中或歧義一律維持 flat。
+
 ## 2026-06-02 clean edge GLB 預設確認
 
 - 使用者確認 `clean_edges.glb` 仍要轉出並保留，作為 export-time clean edge buffer，是合理的 Phase A 做法。
