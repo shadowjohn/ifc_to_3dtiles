@@ -14,6 +14,7 @@
 - converter 只負責套用已解析、可稽核的本次 IFC feature 規則並回報命中／未命中；project layer 再利用報表處理跨版本 GlobalId 漂移與人工確認。
 - 已定案的設計規格見 `docs/superpowers/specs/2026-08-14-djb-object-registry-normal-library-design.md`：跨版本 library 主鍵採 `(model_asset, dgn_element)`，本次 IFC 則解析為 `global_id`；未命中或歧義一律維持 flat。
 - 初期持久化採 `project_registry.sqlite` 為唯一操作來源，`normal_library.seed.json`／JSONL／CSV 僅作人工匯入與交換格式；多人共用、權限或併發需求形成後，再以驗證過的 ETL 搬遷至 MariaDB，converter JSON contract 不變。
+- 正式架構確認為 .NET 10 管理網站 + MariaDB；Windows Task Scheduler 啟動 .NET Framework 4.8 Runner EXE 執行轉檔。網站以內網 job API 與 Runner 交換 claim／heartbeat／結果，MariaDB 僅由網站存取；長時間轉檔不可在 HTTP request 或 IIS app pool 中執行。
 
 ## 2026-06-02 clean edge GLB 預設確認
 

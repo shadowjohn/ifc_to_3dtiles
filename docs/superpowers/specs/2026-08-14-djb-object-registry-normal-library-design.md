@@ -50,9 +50,9 @@ flowchart TD
 
 `source_file` 與 `model_asset` 分離：同名 IFC、壓縮檔、DGN、log 都是可追溯的實體交付；一個邏輯模型可以有多個物理檔和多個版本。BIM 工作執行計畫的正式模型命名以 `DJB-區域1-區域2-部位1-部位2-專業系統` 為骨架；未完整符合的名稱（如輕量 IFC 或監測特例）保留 `naming_status = partial/manual`，不可假裝解析正確。
 
-## SQLite table schema
+## 邏輯 table schema（SQLite / MariaDB 相容）
 
-以下為 Registry 的邏輯 schema；初期以單一 `project_registry.sqlite` 實作，ID 採 UUID / text，時間採 ISO-8601 UTC。schema 不依賴 SQLite 專有欄位型別，保留日後搬遷至 MariaDB 的空間。
+以下為 Registry 的邏輯 schema。資料整理期以 SQLite 的 UUID / text 與 ISO-8601 UTC 實作；網站正式上線後以 MariaDB 承載相同邏輯欄位。schema 不依賴 SQLite rowid 或 SQLite 專有欄位型別。
 
 ### 來源與版本
 
@@ -80,6 +80,15 @@ flowchart TD
 | --- | --- | --- | --- |
 | `conversion_run` | `run_id PK`, `snapshot_id FK`, `converter_version`, `input_config_sha256`, `started_at`, `finished_at`, `output_root`, `status` | `(snapshot_id, started_at)` index | 一次 converter 執行與輸出位置 |
 | `resolved_normal_override` | `run_id FK`, `object_id FK`, `global_id`, `profile_id FK`, `match_basis`, `status`, `detail_json` | `PK(run_id, object_id)`；`(run_id, status)` index | 專案 Registry 實際解析給本次 run 的規則與審計結果 |
+
+當網站與排程 worker 上線時，稽核層補入下列工作佇列 tables：
+
+| Table | 主要欄位 | 約束／索引 | 說明 |
+| --- | --- | --- | --- |
+| `conversion_job` | `job_id PK`, `snapshot_id FK`, `requested_by`, `requested_at`, `requested_profile_revision`, `input_config_sha256`, `state`, `attempt_count`, `lease_owner`, `lease_expires_at`, `storage_locator` | `(state, requested_at)`；`(lease_expires_at)` index | 網站建立的可排程工作；一個 job 可因重試產生多次 run |
+| `conversion_job_event` | `event_id PK`, `job_id FK`, `occurred_at`, `event_type`, `actor`, `detail_json` | `(job_id, occurred_at)` index | queued／claimed／progress／completed／failed 等不可覆寫歷程 |
+
+`conversion_run` 屆時增加 `job_id FK`、`runner_version`、`exit_code`、`artifact_manifest_sha256`。正式 MariaDB 使用 `CHAR(36)` UUID、`CHAR(64)` SHA-256、`BIGINT` size、`DATETIME(6)` UTC；結構化欄位可先用 `TEXT` 保存 JSON 語意，待有查詢需求時再使用 MariaDB `JSON`。
 
 `object_member` 的 `status` 僅允許 `confirmed`、`disabled`、`retired`；`resolved_normal_override.status` 僅允許 `matched`、`missing`、`ambiguous`、`disabled`。資料庫層應以 foreign key 強制來源完整性，並禁止未確認 candidate 直接輸出為 `matched`。
 
@@ -118,15 +127,45 @@ converter 驗證 `global_id` 的唯一性、profile 是否為已支援值，以�
 
 hybrid GLB 只對 `full_smooth` feature 使用依位置／180 度的平滑法線；其他 feature 維持 flat。跨 feature 不得混合法線，避免不同物件的接觸面互相污染。viewer 只有在 hybrid artifacts 存在時才顯示第四個「混合」模式；原有三個模式與輸出契約保持相容。
 
-## 初期儲存與日後 MariaDB 搬遷
+## 初期儲存與正式 MariaDB
 
-初期採 **SQLite 優先、文字檔作交換格式**：
+資料整理期採 **SQLite 優先、文字檔作交換格式**：
 
-- `project_registry.sqlite` 是 Registry 的唯一操作來源，提供 foreign key、唯一鍵與交易保護，適合本機盤點 16 GiB 原始交付與反覆重跑 mapping。
+- `project_registry.sqlite` 是單機盤點期的唯一操作來源，提供 foreign key、唯一鍵與交易保護，適合反覆整理甲方原始交付。
 - 人工可維護的 `normal_library.seed.json` 可用來首次建立或批次更新 family/member；匯入後由 SQLite 驗證並留存審計資訊。它不是第二個持續寫入的主資料庫。
-- 對 converter 一律匯出既定的 `resolved_normal_overrides.json`；可另匯出 JSONL / CSV 報表給 SA 或甲方覆核。converter 不會直接開啟 SQLite 或連 MariaDB。
+- 對 converter 一律匯出既定的 `resolved_normal_overrides.json`；可另匯出 JSONL / CSV 報表給 SA 或甲方覆核。converter 不會直接開啟 SQLite。
 
-日後需要多人同時維護、權限控管或集中查詢時，才建立 MariaDB。搬遷採一次性的 ETL：先凍結 SQLite 寫入、驗證 row count / primary key / foreign key / hash，再以同名欄位匯入 MariaDB；`psets_json`、`trace_json`、`detail_json` 保留 JSON 內容語意（初版可使用 `TEXT`，由 MariaDB 端再視查詢需求改為 `JSON`）。`global_id`、`dgn_element`、hash 和檔案相對路徑皆使用文字欄位，不使用 SQLite rowid 作為外部識別。
+正式網站上線後，MariaDB 成為唯一操作來源。SQLite 的既有內容以一次性 ETL 搬遷：先凍結 SQLite 寫入、驗證 row count / primary key / foreign key / hash，再以保留 UUID 的同名欄位匯入 MariaDB。搬遷後不讓 SQLite 與 MariaDB 雙向同步，避免兩個主資料來源漂移。
+
+## .NET 10 網站、MariaDB 與排程 Worker
+
+```mermaid
+flowchart LR
+  U[管理人員] --> W[.NET 10 管理網站與內網 API]
+  W <--> DB[(MariaDB Registry / Job Queue)]
+  W --> FS[受控檔案儲存：IFC、設定、產物、log]
+
+  TS[Windows Task Scheduler] --> X[.NET Framework 4.8 Runner EXE]
+  X -->|claim / heartbeat / complete| W
+  X -->|讀取 input / 寫入 artifacts| FS
+  X --> C[既有通用 IFC -> 3D Tiles converter]
+  C --> FS
+```
+
+- .NET 10 網站採 ASP.NET Core 10 的 `WebApplication` host，管理頁面與內網 job API 可同一 host；轉檔流程不在 HTTP request、IIS application pool 或網站 `BackgroundService` 內執行。
+- MariaDB 只由 .NET 10 application service 存取。網站 API 擁有 transaction、物件 library、job state 和稽核紀錄；.NET Framework Runner 不持有 MariaDB 帳密，減少跨 runtime 的 driver、schema 與權限耦合。
+- Windows Task Scheduler 以受控服務帳號定期啟動 Runner，例如每次啟動只領取一筆工作並結束。是否可同時跑多個 Runner，由 `conversion_job` 的 lease 控制，而非排程器的偶然重疊。
+- Runner 透過受限的內網 API 依序 `claim`、`heartbeat`、`complete`／`fail`；它接收已解析的設定檔位置與受控檔案 locator，啟動既有 converter，回傳 exit code、artifact manifest 與 match report 摘要。
+- IFC、GLB、3D Tiles 和完整過程 log 不放 MariaDB blob；資料庫只保存 hash、大小、受控 storage locator 和 artifact manifest。網站下載／瀏覽輸出時，由網站依權限產生存取，不直接公開 Runner 工作目錄。
+
+### 工作生命週期
+
+1. 管理人員在網站確認 snapshot、object library 與 normal profile，網站在 MariaDB 建立 `conversion_job(state=queued)`。
+2. 排程啟動 .NET Framework 4.8 Runner；Runner 向內網 API claim 一筆尚未被 lease 的 job。
+3. API 在交易內將 job 標為 `claimed/running`，寫入 `lease_owner` 和到期時間，並提供本次 immutable config／input locator。
+4. Runner 產生 `resolved_normal_overrides.json` 的工作副本、呼叫 converter，並在長時間轉檔中 heartbeat。converter 保持不知道網站、MariaDB 與淡江大橋 library 的存在。
+5. Runner 將 exit code、報表 hash 與 artifact manifest 回報 API。成功標為 `completed`，失敗標為 `failed`；逾時 lease 由後續排程回收為可人工重試的狀態，不能默默覆蓋既有 run。
+6. 網站以 `conversion_job_event` 和 `conversion_run` 呈現狀態、報表與輸出連結；完整 debug log 仍留在受控檔案儲存。
 
 ## 初始資料與維護流程
 
@@ -138,7 +177,7 @@ hybrid GLB 只對 `full_smooth` feature 使用依位置／180 度的平滑法線
 2. 依正式命名規則建立或連結 `model_asset`，特例送人工確認。
 3. 匯入 IFC metadata 成為 snapshot／object；產生與既有 library 的 matched、missing、ambiguous 清單。
 4. 人員只處理差異：確認 candidate、停用失效 member，或建立新的 family member。
-5. 產生本次通用 JSON，執行 converter，將 match report 回寫 Registry 供下次交付比對。
+5. 網站產生本次 immutable JSON 與 `conversion_job`；排程 Runner 執行 converter，將 match report 與 artifact manifest 回寫 MariaDB，供下次交付比對。
 
 這讓「同一類阻泥器／鋼索」的行為不必每次從零設定；但新的 asset、DGN element 或不確定的匹配仍須人工確認一次。
 
@@ -149,6 +188,7 @@ hybrid GLB 只對 `full_smooth` feature 使用依位置／180 度的平滑法線
 - 不以模糊名稱／同色／相近幾何自動套用 `full_smooth`。
 - 不改動 IFC 幾何、材質、樓層／屬性模型，亦不在 core 增加任何淡江大橋特判。
 - 不承諾本期做 glTF mesh 去重或 GPU instancing。
+- 不在 .NET 10 HTTP request 或 IIS application pool 內直接執行長時間 IFC 轉檔；也不讓 .NET Framework Runner 直接持有 MariaDB 操作權限。
 
 ## 驗收條件
 
@@ -158,4 +198,5 @@ hybrid GLB 只對 `full_smooth` feature 使用依位置／180 度的平滑法線
 - 指定阻泥器的圓形區域在 hybrid 輸出呈現 full_smooth，未指定構件仍為 flat。
 - 新 IFC snapshot 的 GlobalId 漂移不會覆寫舊紀錄；只會產生可審核的新 mapping 結果。
 - 原始交付檔可由 delivery manifest、hash、相對路徑與 asset/snapshot 關係回溯。
-- 初期可只部署 SQLite 和 JSON/JSONL 匯出，不需要 MariaDB；日後搬遷不改變 converter JSON contract。
+- 資料整理期可只部署 SQLite 和 JSON/JSONL 匯出；網站上線後由 MariaDB 取代 SQLite 並保持 converter JSON contract。
+- 任一排程 Runner 重疊、崩潰或逾時時，同一 conversion job 不會被兩個 worker 同時有效執行，且網站可看到可追溯的 job event 與 run 結果。
