@@ -50,6 +50,8 @@ fn gated_rvt_to_ifc_to_glb_integration() {
         tile_max_triangles: 1000,
         normal_mode: NormalMode::Both,
         smooth_angle_deg: 90.0,
+        normal_overrides: None,
+        skip_standalone_glbs: false,
         overwrite: true,
     })
     .expect("ifc convert");

@@ -8,6 +8,11 @@
 
 **Tech Stack:** Rust 2024, serde/serde_json, clap, existing Mesh/GLB/B3DM writers, static Cesium and Three.js sample viewers, PowerShell verification.
 
+## Implementation Status (2026-08-14)
+
+- Tasks 1–3 and Task 5 are implemented and verified, including a separate real-input smoke conversion.
+- Task 4 is intentionally deferred: the user requested hybrid data output first, so the existing viewer and edge-line branch remain unchanged until the rendered result has been reviewed.
+
 ## Global Constraints
 
 - The converter stays project-neutral; no DJB, customer directory, DGN file name, or object-family rule may appear in src.
@@ -116,7 +121,7 @@ pub struct NormalOverrideEntry {
 pub enum OverrideNormalProfile { FullSmooth }
 ~~~
 
-Implement from_json(text: &str) -> Result<NormalOverrideConfig> and load(path: &Path) -> Result<NormalOverrideConfig>; both call validate(). Require schema_version == 1, a trimmed 22-character ASCII GlobalId, and no repeated GlobalId whether enabled or disabled. Return an anyhow error naming the invalid field. Update the Step 1 test to call NormalOverrideConfig::from_json for both accepted and rejected payloads.
+Implement from_json(text: &str) -> Result<NormalOverrideConfig> and load(path: &Path) -> Result<NormalOverrideConfig>; both call validate(). Require schema_version == 1, a trimmed non-empty GlobalId identifier, and no repeated GlobalId whether enabled or disabled. Do not require 22 characters because current export fixtures and non-standard delivery files can contain other non-empty identifiers. Return an anyhow error naming the invalid field. Update the Step 1 test to call NormalOverrideConfig::from_json for both accepted and rejected payloads.
 
 Add pub mod normal_overrides; to src/lib.rs. Add normal_overrides: Option<PathBuf> to ConvertOptions and use this exact clap field in src/main.rs:
 

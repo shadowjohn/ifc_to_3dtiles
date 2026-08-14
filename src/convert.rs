@@ -22,6 +22,7 @@ use crate::{
         write_ifc_info_outputs_with_coordinate_info,
     },
     model::StyleTable,
+    normal_overrides::NormalOverrideConfig,
     step::{
         EntityRecord, StepIndex, decode_ifc_string, extract_first_ref, extract_refs, numbers_in,
         split_arguments,
@@ -49,6 +50,8 @@ pub struct ConvertOptions {
     pub tile_max_triangles: usize,
     pub normal_mode: NormalMode,
     pub smooth_angle_deg: f64,
+    pub normal_overrides: Option<PathBuf>,
+    pub skip_standalone_glbs: bool,
     pub overwrite: bool,
 }
 
@@ -102,6 +105,8 @@ pub struct ConversionReport {
     pub tile_count: usize,
     pub smooth_tile_count: usize,
     pub full_smooth_tile_count: usize,
+    pub hybrid_tile_count: usize,
+    pub normal_override_matched_count: usize,
     pub normal_mode: String,
     pub smooth_angle_deg: f64,
     pub warnings: Vec<String>,
@@ -126,6 +131,7 @@ struct TileWriteResult {
     flat_children: Vec<TileJson>,
     smart_children: Vec<TileJson>,
     full_smooth_children: Vec<TileJson>,
+    hybrid_children: Vec<TileJson>,
 }
 
 #[derive(Debug, Default)]
@@ -230,6 +236,24 @@ fn convert_file(input: &Path, options: &ConvertOptions) -> Result<PathBuf> {
         bail!("沒有可轉換的 IFC product 幾何");
     }
 
+    let normal_override_resolution = if let Some(path) = options.normal_overrides.as_deref() {
+        let config = NormalOverrideConfig::load(path)?;
+        Some(
+            config.resolve(
+                path,
+                features
+                    .iter()
+                    .map(|feature| feature.metadata.global_id.clone()),
+            ),
+        )
+    } else {
+        None
+    };
+    let selected_hybrid_global_ids = normal_override_resolution
+        .as_ref()
+        .map(|resolution| resolution.selected_global_ids.clone())
+        .unwrap_or_default();
+
     let mut source_bounds = Bounds::empty();
     let mut centers = Vec::with_capacity(features.len());
     for feature in &features {
@@ -302,8 +326,23 @@ fn convert_file(input: &Path, options: &ConvertOptions) -> Result<PathBuf> {
     } else {
         None
     };
+    let hybrid_tiles_dir = if selected_hybrid_global_ids.is_empty() {
+        None
+    } else {
+        let dir = output_dir.join("tiles_hybrid");
+        fs::create_dir_all(&dir)?;
+        Some(dir)
+    };
 
-    write_standalone_glbs(&output_dir, input, &features, options)?;
+    if !options.skip_standalone_glbs {
+        write_standalone_glbs(
+            &output_dir,
+            input,
+            &features,
+            &selected_hybrid_global_ids,
+            options,
+        )?;
+    }
     fs::write(
         output_dir.join("metadata.json"),
         serde_json::to_vec_pretty(&build_metadata_report(&features))?,
@@ -315,6 +354,12 @@ fn convert_file(input: &Path, options: &ConvertOptions) -> Result<PathBuf> {
             &skipped_unsupported_items,
         ))?,
     )?;
+    if let Some(resolution) = &normal_override_resolution {
+        fs::write(
+            output_dir.join("normal_override_match_report.json"),
+            serde_json::to_vec_pretty(&resolution.report)?,
+        )?;
+    }
     write_mesh_diagnostic_outputs(&output_dir, &features)?;
     write_ifc_info_outputs_with_coordinate_info(
         input,
@@ -328,6 +373,8 @@ fn convert_file(input: &Path, options: &ConvertOptions) -> Result<PathBuf> {
         &tiles_dir,
         smart_tiles_dir.as_deref(),
         full_smooth_tiles_dir.as_deref(),
+        hybrid_tiles_dir.as_deref(),
+        &selected_hybrid_global_ids,
         &mut features,
         options,
     )?;
@@ -352,6 +399,14 @@ fn convert_file(input: &Path, options: &ConvertOptions) -> Result<PathBuf> {
         fs::write(
             output_dir.join("tileset_smooth.json"),
             serde_json::to_vec_pretty(&full_smooth_tileset)?,
+        )?;
+    }
+    if hybrid_tiles_dir.is_some() {
+        let hybrid_tileset =
+            tiles::build_tileset_json(root_transform, &root_bounds, &tile_result.hybrid_children);
+        fs::write(
+            output_dir.join("tileset_hybrid.json"),
+            serde_json::to_vec_pretty(&hybrid_tileset)?,
         )?;
     }
 
@@ -385,6 +440,11 @@ fn convert_file(input: &Path, options: &ConvertOptions) -> Result<PathBuf> {
         } else {
             0
         },
+        hybrid_tile_count: tile_result.hybrid_children.len(),
+        normal_override_matched_count: normal_override_resolution
+            .as_ref()
+            .map(|resolution| resolution.report.summary.matched)
+            .unwrap_or(0),
         normal_mode: options.normal_mode.as_str().to_string(),
         smooth_angle_deg: if options.normal_mode == NormalMode::Flat {
             0.0
@@ -435,6 +495,8 @@ fn write_tiles(
     tiles_dir: &Path,
     smart_tiles_dir: Option<&Path>,
     full_smooth_tiles_dir: Option<&Path>,
+    hybrid_tiles_dir: Option<&Path>,
+    selected_hybrid_global_ids: &HashSet<String>,
     features: &mut [Feature],
     options: &ConvertOptions,
 ) -> Result<TileWriteResult> {
@@ -459,6 +521,8 @@ fn write_tiles(
                     tiles_dir,
                     smart_tiles_dir,
                     full_smooth_tiles_dir,
+                    hybrid_tiles_dir,
+                    selected_hybrid_global_ids,
                     &mut result,
                     tile_index,
                     &tile_mesh,
@@ -500,6 +564,8 @@ fn write_tiles(
             tiles_dir,
             smart_tiles_dir,
             full_smooth_tiles_dir,
+            hybrid_tiles_dir,
+            selected_hybrid_global_ids,
             &mut result,
             tile_index,
             &tile_mesh,
@@ -518,6 +584,8 @@ fn write_tile_outputs(
     tiles_dir: &Path,
     smart_tiles_dir: Option<&Path>,
     full_smooth_tiles_dir: Option<&Path>,
+    hybrid_tiles_dir: Option<&Path>,
+    selected_hybrid_global_ids: &HashSet<String>,
     result: &mut TileWriteResult,
     tile_index: usize,
     tile_mesh: &Mesh,
@@ -582,6 +650,31 @@ fn write_tile_outputs(
             geometric_error: 0.0,
         });
     }
+    if let Some(hybrid_tiles_dir) = hybrid_tiles_dir {
+        let selected_batches = metadata
+            .iter()
+            .enumerate()
+            .filter_map(|(batch_id, metadata)| {
+                selected_hybrid_global_ids
+                    .contains(&metadata.global_id)
+                    .then_some(batch_id as u16)
+            })
+            .collect();
+        let hybrid_mesh =
+            tile_mesh.with_smoothed_normals_for_batches(1e-6, 180.0, &selected_batches);
+        write_b3dm(
+            hybrid_tiles_dir,
+            &filename,
+            &hybrid_mesh,
+            metadata.len(),
+            &batch_table,
+        )?;
+        result.hybrid_children.push(TileJson {
+            uri: format!("tiles_hybrid/{filename}"),
+            bounds: hybrid_mesh.bounds,
+            geometric_error: 0.0,
+        });
+    }
 
     Ok(())
 }
@@ -618,6 +711,7 @@ fn write_standalone_glbs(
     output_dir: &Path,
     input: &Path,
     features: &[Feature],
+    selected_hybrid_global_ids: &HashSet<String>,
     options: &ConvertOptions,
 ) -> Result<()> {
     let mut mesh = Mesh::new();
@@ -649,6 +743,23 @@ fn write_standalone_glbs(
         fs::write(
             output_dir.join(format!("{stem}_smooth_full.glb")),
             glb::build_glb_with_extras(&smooth, Some(extras))?,
+        )?;
+    }
+    if !selected_hybrid_global_ids.is_empty() {
+        let selected_batches = features
+            .iter()
+            .enumerate()
+            .filter_map(|(batch_id, feature)| {
+                selected_hybrid_global_ids
+                    .contains(&feature.metadata.global_id)
+                    .then_some(batch_id as u16)
+            })
+            .collect();
+        let extras = standalone_glb_extras(input, "hybrid_full_smooth", features.len(), &metadata);
+        let hybrid = mesh.with_smoothed_normals_for_batches(1e-6, 180.0, &selected_batches);
+        fs::write(
+            output_dir.join(format!("{stem}_hybrid.glb")),
+            glb::build_glb_with_extras(&hybrid, Some(extras))?,
         )?;
     }
     Ok(())

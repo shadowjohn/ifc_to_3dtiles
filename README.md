@@ -80,7 +80,18 @@ cargo build --release
 - `tileset.json` / `tiles\`：flat shading，保留所有三角面。
 - `tileset_smooth_90.json` / `tiles_smooth_90\`：正式預設的智慧平滑；同一連續曲面內加權平滑，頂面/側面、牆角、樓板邊界等硬邊保留。
 - `tileset_smooth.json` / `tiles_smooth\`：全域 full smooth 診斷輸出，只用來比較法線問題，不建議當 BIM 正式視覺。
+- `--normal-overrides .\normal-overrides.json`：可額外產生混合法線輸出。預設仍是 flat，設定檔中精確命中的目前 IFC `global_id` 才會全平滑；會產生 `tileset_hybrid.json`、`tiles_hybrid\`、`<name>_hybrid.glb` 和 `normal_override_match_report.json`。未命中、重複命中或停用的規則一律維持 flat。
 - 圓形擠出不再固定 24 段，會依半徑與視覺誤差在 24 / 48 / 64 段間選擇，避免曲面太粗或 3D Tiles 無限制變肥。
+
+混合法線設定檔可由 [config/normal_overrides.example.json](config/normal_overrides.example.json) 複製後維護；它只接受本次 IFC snapshot 的 `global_id`，不放 DGN 路徑、構件名稱或專案規則。範例的 ID 是刻意不會命中的 placeholder：
+
+```powershell
+.\target\release\ifc_to_3dtiles.exe --input .\DJB-M-SU-監測.ifc --output .\out --normal-mode both --normal-overrides .\normal-overrides.json --overwrite
+```
+
+這一期只輸出 hybrid 資料，既有 viewer 維持三段法線模式，待實際資料驗證後再決定是否加入混合模式 UI。
+
+大型 IFC 若只需要 3D Tiles，可加 `--skip-standalone-glbs`。它會略過 `<name>_flat.glb`、`<name>_smooth.glb`、`<name>_smooth_full.glb` 與 `<name>_hybrid.glb` 的整體模型合併，避免額外記憶體峰值；所有 tileset、B3DM、metadata、IFC info 與 `clean_edges.glb` 仍會照常輸出。
 
 一般 IFC -> 3D Tiles 轉檔完成後，程式會自動在 `out\<ifc-name>\` 產生一組 IFC info 檢查檔：
 

@@ -7,6 +7,7 @@ use ifc_to_3dtiles::{
     geometry::{self, Mesh, MeshBuildOptions},
     glb_tiles::{GlbToTilesOptions, glb_bounds_from_bytes},
     model::StyleTable,
+    normal_overrides::NormalOverrideConfig,
     revit::{
         RevitVersion, detect_revit_installations_in_roots, missing_revit_installation_message,
         revit_installation_from_exe,
@@ -14,6 +15,111 @@ use ifc_to_3dtiles::{
     rvt_job::{RvtExportJob, RvtExportOptions},
     step::{StepIndex, decode_ifc_string},
 };
+
+#[test]
+fn normal_override_config_rejects_nonflat_default_duplicate_or_empty_global_ids() {
+    let config = NormalOverrideConfig::from_json(
+        r#"{
+          "schema_version": 1,
+          "default_profile": "flat",
+          "overrides": [{"global_id":"CABLEGUID","profile":"full_smooth"}]
+        }"#,
+    )
+    .expect("valid config");
+
+    assert_eq!(config.schema_version, 1);
+    assert_eq!(config.overrides.len(), 1);
+    assert!(
+        NormalOverrideConfig::from_json(
+            r#"{"schema_version":1,"default_profile":"full_smooth","overrides":[]}"#
+        )
+        .is_err()
+    );
+    assert!(
+        NormalOverrideConfig::from_json(
+            r#"{
+          "schema_version":1,"default_profile":"flat","overrides":[
+            {"global_id":"CABLEGUID","profile":"full_smooth"},
+            {"global_id":"CABLEGUID","profile":"full_smooth"}
+          ]
+        }"#
+        )
+        .is_err()
+    );
+    assert!(NormalOverrideConfig::from_json(
+        r#"{"schema_version":1,"default_profile":"flat","overrides":[{"global_id":" ","profile":"full_smooth"}]}"#
+    )
+    .is_err());
+}
+
+#[test]
+fn normal_override_resolution_reports_missing_ambiguous_and_disabled_entries() {
+    let config = NormalOverrideConfig::from_json(
+        r#"{
+          "schema_version": 1,
+          "default_profile": "flat",
+          "overrides": [
+            {"global_id":"MATCHED","profile":"full_smooth"},
+            {"global_id":"MISSING","profile":"full_smooth"},
+            {"global_id":"AMBIGUOUS","profile":"full_smooth"},
+            {"global_id":"DISABLED","profile":"full_smooth","enabled":false}
+          ]
+        }"#,
+    )
+    .expect("valid config");
+
+    let resolution = config.resolve(
+        Path::new("normal-overrides.json"),
+        ["MATCHED", "AMBIGUOUS", "AMBIGUOUS", "DISABLED"].map(str::to_string),
+    );
+
+    assert!(resolution.selected_global_ids.contains("MATCHED"));
+    assert_eq!(resolution.report.summary.matched, 1);
+    assert_eq!(resolution.report.summary.missing, 1);
+    assert_eq!(resolution.report.summary.ambiguous, 1);
+    assert_eq!(resolution.report.summary.disabled, 1);
+}
+
+#[test]
+fn selective_full_smoothing_changes_only_the_selected_feature_batch() {
+    let mut mesh = Mesh::new();
+    mesh.positions = vec![
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [3.0, 0.0, 0.0],
+        [4.0, 0.0, 0.0],
+        [3.0, 1.0, 0.0],
+        [3.0, 0.0, 0.0],
+        [3.0, 1.0, 0.0],
+        [3.0, 0.0, 1.0],
+    ];
+    mesh.normals = vec![
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+    ];
+    mesh.colors = vec![[1.0, 1.0, 1.0, 1.0]; 12];
+    mesh.batch_ids = vec![0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1];
+
+    let selected = std::collections::HashSet::from([0_u16]);
+    let hybrid = mesh.with_smoothed_normals_for_batches(1e-6, 180.0, &selected);
+
+    assert_ne!(hybrid.normals[0], mesh.normals[0]);
+    assert_eq!(&hybrid.normals[6..12], &mesh.normals[6..12]);
+}
 
 #[test]
 fn cesium_template_disables_dynamic_environment_maps_without_disabling_lighting() {
@@ -33,9 +139,8 @@ fn cesium_template_disables_dynamic_environment_maps_without_disabling_lighting(
 fn cesium_template_exposes_showcase_visual_aids_and_glb_clean_edges_with_json_fallback() {
     let html = std::fs::read_to_string(Path::new("out").join("html_template").join("index.html"))
         .expect("cesium html template");
-    let config =
-        std::fs::read_to_string(Path::new("out").join("html_template").join("config.js"))
-            .expect("viewer config");
+    let config = std::fs::read_to_string(Path::new("out").join("html_template").join("config.js"))
+        .expect("viewer config");
 
     assert!(config.contains("displayPreset: \"default\""));
     assert!(config.contains("displayPreset: \"default\",      // default | autodesk | showcase"));
@@ -976,6 +1081,8 @@ fn revit_like_ifc_wall_converts_to_flat_and_smooth_glb_with_metadata() {
         tile_max_triangles: 1000,
         normal_mode: NormalMode::Both,
         smooth_angle_deg: 90.0,
+        normal_overrides: None,
+        skip_standalone_glbs: false,
         overwrite: true,
     })
     .expect("convert revit-like ifc");
@@ -1172,6 +1279,8 @@ fn swept_solid_circle_proxy_converts_to_glb_with_metadata() {
         tile_max_triangles: 1000,
         normal_mode: NormalMode::Both,
         smooth_angle_deg: 90.0,
+        normal_overrides: None,
+        skip_standalone_glbs: false,
         overwrite: true,
     })
     .expect("convert swept solid cable");
@@ -1211,6 +1320,122 @@ fn swept_solid_circle_proxy_converts_to_glb_with_metadata() {
 }
 
 #[test]
+fn normal_overrides_write_hybrid_outputs_and_auditable_match_statuses() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let input = temp.path().join("revit_cable.ifc");
+    std::fs::write(&input, revit_like_ifc_cable_swept_solid()).expect("write ifc fixture");
+    let normal_overrides = temp.path().join("normal-overrides.json");
+    std::fs::write(
+        &normal_overrides,
+        r#"{
+          "schema_version": 1,
+          "default_profile": "flat",
+          "overrides": [
+            {"global_id": "CABLEGUID", "profile": "full_smooth"},
+            {"global_id": "MISSINGGUID", "profile": "full_smooth"}
+          ]
+        }"#,
+    )
+    .expect("write normal overrides");
+    let output = temp.path().join("out");
+
+    let outputs = ifc_to_3dtiles::convert_path(&ConvertOptions {
+        input,
+        output,
+        source_epsg: 3826,
+        tile_max_features: 100,
+        tile_max_triangles: 1000,
+        normal_mode: NormalMode::Both,
+        smooth_angle_deg: 90.0,
+        normal_overrides: Some(normal_overrides),
+        skip_standalone_glbs: false,
+        overwrite: true,
+    })
+    .expect("convert with hybrid normal overrides");
+
+    let out_dir = outputs.first().expect("output dir");
+    assert!(out_dir.join("revit_cable_hybrid.glb").is_file());
+    assert!(
+        out_dir
+            .join("tiles_hybrid")
+            .join("tile_0000.b3dm")
+            .is_file()
+    );
+    assert!(out_dir.join("tileset_hybrid.json").is_file());
+    assert_ne!(
+        std::fs::read(out_dir.join("tiles").join("tile_0000.b3dm")).expect("flat tile"),
+        std::fs::read(out_dir.join("tiles_hybrid").join("tile_0000.b3dm")).expect("hybrid tile")
+    );
+    let report: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(out_dir.join("normal_override_match_report.json"))
+            .expect("normal override match report"),
+    )
+    .expect("normal override match report json");
+    assert_eq!(report["summary"]["matched"], 1);
+    assert_eq!(report["summary"]["missing"], 1);
+}
+
+#[test]
+fn conversion_without_normal_overrides_keeps_legacy_outputs_only() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let input = temp.path().join("revit_cable.ifc");
+    std::fs::write(&input, revit_like_ifc_cable_swept_solid()).expect("write ifc fixture");
+    let output = temp.path().join("out");
+
+    let outputs = ifc_to_3dtiles::convert_path(&ConvertOptions {
+        input,
+        output,
+        source_epsg: 3826,
+        tile_max_features: 100,
+        tile_max_triangles: 1000,
+        normal_mode: NormalMode::Both,
+        smooth_angle_deg: 90.0,
+        normal_overrides: None,
+        skip_standalone_glbs: false,
+        overwrite: true,
+    })
+    .expect("convert without hybrid normal overrides");
+
+    let out_dir = outputs.first().expect("output dir");
+    assert!(out_dir.join("revit_cable_flat.glb").is_file());
+    assert!(out_dir.join("revit_cable_smooth.glb").is_file());
+    assert!(!out_dir.join("revit_cable_hybrid.glb").exists());
+    assert!(!out_dir.join("tiles_hybrid").exists());
+    assert!(!out_dir.join("tileset_hybrid.json").exists());
+    assert!(!out_dir.join("normal_override_match_report.json").exists());
+}
+
+#[test]
+fn conversion_can_skip_standalone_glbs_and_still_write_3d_tiles() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let input = temp.path().join("revit_cable.ifc");
+    std::fs::write(&input, revit_like_ifc_cable_swept_solid()).expect("write ifc fixture");
+    let output = temp.path().join("out");
+
+    let outputs = ifc_to_3dtiles::convert_path(&ConvertOptions {
+        input,
+        output,
+        source_epsg: 3826,
+        tile_max_features: 100,
+        tile_max_triangles: 1000,
+        normal_mode: NormalMode::Both,
+        smooth_angle_deg: 90.0,
+        normal_overrides: None,
+        skip_standalone_glbs: true,
+        overwrite: true,
+    })
+    .expect("convert tiles without standalone GLBs");
+
+    let out_dir = outputs.first().expect("output dir");
+    assert!(out_dir.join("tileset.json").is_file());
+    assert!(out_dir.join("tiles").join("tile_0000.b3dm").is_file());
+    assert!(out_dir.join("metadata.json").is_file());
+    assert!(!out_dir.join("revit_cable_flat.glb").exists());
+    assert!(!out_dir.join("revit_cable_smooth.glb").exists());
+    assert!(!out_dir.join("revit_cable_smooth_full.glb").exists());
+}
+
+#[test]
 fn unsupported_report_includes_skipped_empty_products() {
     let temp = tempfile::tempdir().expect("tempdir");
     let input = temp.path().join("unsupported_swept.ifc");
@@ -1226,6 +1451,8 @@ fn unsupported_report_includes_skipped_empty_products() {
         tile_max_triangles: 1000,
         normal_mode: NormalMode::Both,
         smooth_angle_deg: 90.0,
+        normal_overrides: None,
+        skip_standalone_glbs: false,
         overwrite: true,
     })
     .expect("convert fixture with unsupported swept solid");
@@ -1280,6 +1507,8 @@ fn single_large_feature_is_split_across_multiple_b3dm_tiles() {
         tile_max_triangles: 4,
         normal_mode: NormalMode::Both,
         smooth_angle_deg: 90.0,
+        normal_overrides: None,
+        skip_standalone_glbs: false,
         overwrite: true,
     })
     .expect("convert split fixture");

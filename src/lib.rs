@@ -15,6 +15,7 @@ pub mod inspect;
 pub mod inspect_drilldown;
 pub mod inspect_review;
 pub mod model;
+pub mod normal_overrides;
 pub mod project;
 pub mod publish_skeleton;
 pub mod revit;

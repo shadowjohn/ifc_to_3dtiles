@@ -457,6 +457,62 @@ impl Mesh {
         smoothed
     }
 
+    pub fn with_smoothed_normals_for_batches(
+        &self,
+        tolerance: f64,
+        angle_deg: f64,
+        selected_batches: &HashSet<u16>,
+    ) -> Self {
+        if selected_batches.is_empty() {
+            return self.clone();
+        }
+
+        let tolerance = if tolerance.is_finite() && tolerance > 0.0 {
+            tolerance
+        } else {
+            1e-6
+        };
+        let cos_limit = angle_deg.clamp(0.0, 180.0).to_radians().cos();
+        let mut groups = HashMap::<(u16, i64, i64, i64), Vec<(usize, Vec3)>>::new();
+
+        for (index, position) in self.positions.iter().enumerate() {
+            let normal = self
+                .normals
+                .get(index)
+                .map(|normal| Vec3::new(normal[0], normal[1], normal[2]).normalized())
+                .unwrap_or_else(|| Vec3::new(0.0, 0.0, 1.0));
+            let batch_id = self.batch_ids.get(index).copied().unwrap_or_default();
+            if selected_batches.contains(&batch_id) {
+                groups
+                    .entry(normal_key(batch_id, position, tolerance))
+                    .or_default()
+                    .push((index, normal));
+            }
+        }
+
+        let mut smoothed = self.clone();
+        for values in groups.values() {
+            for (index, source_normal) in values {
+                let mut sum = Vec3::default();
+                for (_, candidate) in values {
+                    if source_normal.dot(*candidate) >= cos_limit {
+                        sum = sum + *candidate;
+                    }
+                }
+                let normal = if sum.length() > f64::EPSILON {
+                    sum.normalized()
+                } else {
+                    *source_normal
+                };
+                if let Some(target) = smoothed.normals.get_mut(*index) {
+                    *target = normal.to_array();
+                }
+            }
+        }
+
+        smoothed
+    }
+
     pub fn with_surface_aware_smoothed_normals(
         &self,
         tolerance: f64,

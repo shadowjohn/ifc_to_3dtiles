@@ -1,5 +1,17 @@
 # history.md
 
+## 2026-08-14 混合法線輸出（GlobalId override）
+
+- 新增可選 `--normal-overrides <JSON>`：converter 仍保持通用，只讀版本化的目前 IFC `global_id` 規則，預設 flat；唯一且啟用的 `full_smooth` 規則才套全平滑。
+- 有命中時才產生 `<stem>_hybrid.glb`、`tiles_hybrid\`、`tileset_hybrid.json`；未提供規則檔或規則全數未命中時，既有 flat／90°／全平滑診斷輸出不變，也不產生 hybrid 檔案。
+- 每次提供規則檔都輸出 `normal_override_match_report.json`；`matched`、`missing`、`ambiguous`、`disabled` 可供稽核。任何缺失或歧義都保持 flat，避免誤把構件平滑。
+- 平滑以 tile-local feature batch 隔離；選中的物件不會與相鄰物件共享法線。設定範例為 `config\normal_overrides.example.json`。
+- 由於目前實際交付與測試 fixture 都可能不是 22 字元標準 IFC GlobalId，設定驗證只要求非空白且唯一；比對仍採完整字串精確相等。
+- 此期依使用者決策只做混合資料輸出，不修改 edge line 分支，也不變更 viewer 三段法線 UI；.NET Registry／MariaDB／排程 Runner 待案件資料與命名原則確認後再作。
+- 實體 smoke：以 `D:\GD\5project\115淡江大橋\原始資料\DJB-M-SU-監測(輕量IFC)\DJB-M-SU-監測.ifc` 與 8 筆使用者指定 GlobalId 轉至 `out\hybrid-smoke-20260814\DJB-M-SU-監測`。報表為 matched=8、missing=0、ambiguous=0、disabled=0；251 個 hybrid tiles 中有 16 個 B3DM 與 flat 版本不同，證明確有套用選擇性平滑。
+- `DJB-M-SU-_2026_08_14.ifc` 與上述輕量 IFC 的 SHA-256 相同。首次嘗試同時輸出四套法線時，在 `write_standalone_glbs` 將 18,120 個 feature 聚合為單一 mesh，`Mesh::append_with_batch` 需保留約 432 MB 連續記憶體而 OOM；這不是 IFC 內容或 GlobalId 規則問題。
+- 新增 `--skip-standalone-glbs`（預設 false）供大型檔的純 3D Tiles 轉檔；只跳過四個 model-wide standalone GLB，保留 tileset、B3DM、metadata、IFC info 與 clean edge GLB。`DJB-M-SU-_2026_08_14.ifc` 已以此模式成功輸出至 `out\direct-run-20260814\DJB-M-SU-_2026_08_14`：4 個 tileset、各 251 B3DM、8/8 override matched、16 個 hybrid B3DM 與 flat 不同。
+
 ## 2026-08-14 研究接續：驗證工具可攜性缺口
 
 - `cargo test` 目前全數通過（155 個單元／契約測試，另含 1 個 gated RVT integration test）。

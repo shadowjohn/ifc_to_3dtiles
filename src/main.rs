@@ -112,6 +112,19 @@ struct Cli {
     )]
     smooth_angle_deg: f64,
 
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "Optional JSON file: default flat, selected GlobalId values use full smoothing"
+    )]
+    normal_overrides: Option<PathBuf>,
+
+    #[arg(
+        long,
+        help = "Write 3D Tiles and reports without memory-intensive standalone GLB files"
+    )]
+    skip_standalone_glbs: bool,
+
     #[arg(long)]
     overwrite: bool,
 
@@ -325,6 +338,8 @@ fn main() -> Result<()> {
         tile_max_triangles: cli.tile_max_triangles,
         normal_mode: cli.normal_mode.into(),
         smooth_angle_deg: cli.smooth_angle_deg,
+        normal_overrides: cli.normal_overrides.clone(),
+        skip_standalone_glbs: cli.skip_standalone_glbs,
         overwrite: cli.overwrite,
     })?;
     for path in cleanup_after_convert {
