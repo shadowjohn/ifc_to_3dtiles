@@ -13,6 +13,7 @@
 - 淡江大橋專案另設物件管理層，負責盤點多版本 IFC/DGN 交付、保留來源追溯、管理「阻泥器／鋼索」等構件行為 library，並在每次輸入 IFC 時解析為 converter 可消費的通用規則檔。
 - converter 只負責套用已解析、可稽核的本次 IFC feature 規則並回報命中／未命中；project layer 再利用報表處理跨版本 GlobalId 漂移與人工確認。
 - 已定案的設計規格見 `docs/superpowers/specs/2026-08-14-djb-object-registry-normal-library-design.md`：跨版本 library 主鍵採 `(model_asset, dgn_element)`，本次 IFC 則解析為 `global_id`；未命中或歧義一律維持 flat。
+- 初期持久化採 `project_registry.sqlite` 為唯一操作來源，`normal_library.seed.json`／JSONL／CSV 僅作人工匯入與交換格式；多人共用、權限或併發需求形成後，再以驗證過的 ETL 搬遷至 MariaDB，converter JSON contract 不變。
 
 ## 2026-06-02 clean edge GLB 預設確認
 

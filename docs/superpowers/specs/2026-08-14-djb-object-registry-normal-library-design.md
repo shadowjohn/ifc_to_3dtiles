@@ -52,7 +52,7 @@ flowchart TD
 
 ## SQLite table schema
 
-以下為 Registry 的邏輯 schema；實作可用 SQLite，ID 採 UUID / text，時間採 ISO-8601 UTC。
+以下為 Registry 的邏輯 schema；初期以單一 `project_registry.sqlite` 實作，ID 採 UUID / text，時間採 ISO-8601 UTC。schema 不依賴 SQLite 專有欄位型別，保留日後搬遷至 MariaDB 的空間。
 
 ### 來源與版本
 
@@ -118,6 +118,16 @@ converter 驗證 `global_id` 的唯一性、profile 是否為已支援值，以�
 
 hybrid GLB 只對 `full_smooth` feature 使用依位置／180 度的平滑法線；其他 feature 維持 flat。跨 feature 不得混合法線，避免不同物件的接觸面互相污染。viewer 只有在 hybrid artifacts 存在時才顯示第四個「混合」模式；原有三個模式與輸出契約保持相容。
 
+## 初期儲存與日後 MariaDB 搬遷
+
+初期採 **SQLite 優先、文字檔作交換格式**：
+
+- `project_registry.sqlite` 是 Registry 的唯一操作來源，提供 foreign key、唯一鍵與交易保護，適合本機盤點 16 GiB 原始交付與反覆重跑 mapping。
+- 人工可維護的 `normal_library.seed.json` 可用來首次建立或批次更新 family/member；匯入後由 SQLite 驗證並留存審計資訊。它不是第二個持續寫入的主資料庫。
+- 對 converter 一律匯出既定的 `resolved_normal_overrides.json`；可另匯出 JSONL / CSV 報表給 SA 或甲方覆核。converter 不會直接開啟 SQLite 或連 MariaDB。
+
+日後需要多人同時維護、權限控管或集中查詢時，才建立 MariaDB。搬遷採一次性的 ETL：先凍結 SQLite 寫入、驗證 row count / primary key / foreign key / hash，再以同名欄位匯入 MariaDB；`psets_json`、`trace_json`、`detail_json` 保留 JSON 內容語意（初版可使用 `TEXT`，由 MariaDB 端再視查詢需求改為 `JSON`）。`global_id`、`dgn_element`、hash 和檔案相對路徑皆使用文字欄位，不使用 SQLite rowid 作為外部識別。
+
 ## 初始資料與維護流程
 
 目前使用者檢視到的 8 個 `global_id` 可先作為本次 `DJB-M-SU-監測` snapshot 的候選／一次性核對清單；其中含有重複 `dgn_element` 的案例時，必須補齊來源 `model_asset` 後才可建 library member。不可把這 8 個 GlobalId 直接當成跨版本永久鍵。
@@ -148,3 +158,4 @@ hybrid GLB 只對 `full_smooth` feature 使用依位置／180 度的平滑法線
 - 指定阻泥器的圓形區域在 hybrid 輸出呈現 full_smooth，未指定構件仍為 flat。
 - 新 IFC snapshot 的 GlobalId 漂移不會覆寫舊紀錄；只會產生可審核的新 mapping 結果。
 - 原始交付檔可由 delivery manifest、hash、相對路徑與 asset/snapshot 關係回溯。
+- 初期可只部署 SQLite 和 JSON/JSONL 匯出，不需要 MariaDB；日後搬遷不改變 converter JSON contract。
