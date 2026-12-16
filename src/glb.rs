@@ -207,7 +207,7 @@ fn position_min_max(positions: &[[f64; 3]]) -> ([f32; 3], [f32; 3]) {
     (min, max)
 }
 
-fn pack_glb(json_value: Value, bin: Vec<u8>) -> Result<Vec<u8>> {
+pub(crate) fn pack_glb(json_value: Value, bin: Vec<u8>) -> Result<Vec<u8>> {
     let mut json_bytes = serde_json::to_vec(&json_value)?;
     while json_bytes.len() % 4 != 0 {
         json_bytes.push(b' ');

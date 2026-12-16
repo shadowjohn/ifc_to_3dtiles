@@ -157,6 +157,23 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Preview DWG or DGN geometry and colors directly, without ODA.
+    CadPreview {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Split CAD geometry into local, Z-up 3D Tiles 1.1 without assuming a CRS.
+    CadTiles {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        /// Target geometry bytes per tile. A single object is kept together.
+        #[arg(long, default_value_t = 8_388_608)]
+        tile_target_bytes: usize,
+    },
     Inspect {
         #[arg(long)]
         input: PathBuf,
@@ -353,6 +370,20 @@ fn main() -> Result<()> {
 
 fn run_command(command: &Command) -> Result<()> {
     match command {
+        Command::CadPreview { input, output } => {
+            ifc_to_3dtiles::cad_preview::write_preview(input, output)?;
+            println!("{}", output.join("linework.glb").display());
+            Ok(())
+        }
+        Command::CadTiles {
+            input,
+            output,
+            tile_target_bytes,
+        } => {
+            ifc_to_3dtiles::cad_preview::write_tiles(input, output, *tile_target_bytes)?;
+            println!("{}", output.join("tileset.json").display());
+            Ok(())
+        }
         Command::Inspect {
             input,
             output,

@@ -1415,3 +1415,27 @@
 - 已同步 `index.html` / `config.js` 到 `out\CJ02-金門大橋_F03_20260529test` 供 IIS / localhost 驗證。
 - 測試：
   - 新增 `cesium_template_exposes_showcase_visual_aids_and_json_clean_edges`，先紅燈確認缺少 showcase / visual aid / JSON clean edge 入口，再補實作轉綠。
+
+### 2026-12-16 DWG 與 V8 DGN 彩色預覽
+
+- 新增獨立 `cad-preview --input ... --output ...`，由 acadrust 0.6.9 及 ezdgn-core 0.3.2 本機讀檔，直接產出含頂點色的 linework.glb 及圖元 JSON。原有 ODA/DXF 盤點、IFC 法線與切磚流程保留。介面和限制見 docs/cad-preview.md。
+- 淡江大橋原始資料盤點 8 支 DWG、656 支 DGN，663 種 SHA-256。8 支 DWG 都能產出幾何。P110-CO_Line 的 47 個模型空間圖元含 25 圓弧、11 輕量多段線、11 直線。ACadSharp 3.8.67 對照 97 個頂點與端點，WCS 最大差為 0，GLB 還原最大差約 0.000000393 m，三圖層色號及逐頂點顏色吻合。
+- P110-CO.dwg 展開後 393 個 3DSOLID 的 11,937 條邊界均有線段，包含 2,729 條交線樣條。另有 9 個 Polyface 網格，合計 174,118 線段及 180 三角面。ACIS 只畫邊界，未做實體曲面三角化。
+- P110-CO.dgn 的 Default 和 Line 共 5,288 筆，顯示 1,873 筆、隱藏 167 筆、未支援 3,248 筆。Line 和 DWG 頂點、端點雙向最近距離小於 0.000001 m。DGN 依圖元和 Level 色號近似配色，未還原專案色表、共享元件、外參及完整曲面，未驗證絕對測量定位。另抽查 10 支 DGN 有 4 支可出線稿，未批次轉全部 DGN。
+- `cargo test --release --locked --no-fail-fast` 共 175 項通過，含 9 項 CAD 測試。未另外啟動 Revit。新增模組 rustfmt 通過，Clippy 仍有既有模組 15 項警告。Viewer 在 D:/mytools/3wa_3dviewer 的 main 整合，npm test 161 項通過，獨立包 release/3wa_3dviewer-preview-cad20261216-win-x64 實測 P110 兩支 DWG、一支 DGN、監測 DWG 及一般 GLB 各三次載入、旋轉、縮放、渲染記憶體計數。護欄 .dgn.i.dgn 缺 Dgn~S 時顯示中文錯誤。未動 working 版或 Windows 檔案關聯。
+- 報表、檔案 SHA、獨立核對資料、離線示範與 final-*.json.png 畫面保留於 out/dwg-research-20261216。重新計算 8 支 DWG 與兩支 Viewer 測試 DGN 的原檔 SHA-256 均符合盤點資料。未發布或簽入。
+
+### 2026-12-16 P110-CO.dwg 實體著色與檢查
+
+- `cad-preview` 以共用邊界、UV 約束三角化、奇偶裁切及曲面法線處理 ACIS 平面、圓柱、圓錐、環面及部分 NURBS。加入 Spade 2.15.1。投影或裁切失敗時保留可繪邊界及未完成原因，實體著色超過 1,200 萬頂點則整張圖改用實體線框重試。IFC 法線、邊緣線、ODA 盤點與 DGN 實體支援範圍未變。
+- 淡江 DJB-M-MB-P110-CO.dwg（SHA-256 FD3978775A5FA7D6529D6180FC657B3814082007CB407E9539EF31C392582E05）展開後顯示 402/402 個圖元，393 個實體的 5,784 個面產生 434,092 個三角面，另 9 個 Polyface 共 180 個三角面。8 種顏色逐頂點比對吻合。與前版同圖 393 個實體邊界點比對，GLB 精度下距離為 0。輸出座標捨入時略去 12 個重合頂點形成的退化三角面，393 個實體均無開口邊、超用邊或共邊方向衝突。未驗證與原廠核心的全曲面偏差、絕對定位及原始材質。
+- 多次轉檔的 GLB SHA-256 一致（8F94B4733B0CAEC50848434696C369A172B5078E0543F25EB0A2F05BF0653679）。8 個 DWG 皆能產生預覽，監測、主橋、主橋塔在總頂點預算下退回實體線框，其他圖仍有部分未支援項目。P110-CO_Line 的 GLB 與前版位元組一致。Rust 全套 184 項通過，rustfmt 通過，Clippy 留存 15 個既有警告。未實際執行 Revit。
+- 3wa_3dviewer 使用 CAD 專用斜射光及框景，npm test 162 項通過。獨立包 release/3wa_3dviewer-preview-acis20261216b-win-x64 實測 P110 DWG、_Line DWG、DGN、輸出 GLB 各三次載入與旋轉縮放。DGN 仍為部分線稿。輸出與驗證保留在 out/acis-p110-20261216。P110-CO-solid-preview.html 提供離線全圖、聚焦橋墩、頂部近景與外殼切換，後兩項使用本圖的座標及四個圖元路徑，僅供個案檢視。沒有覆寫工作版、變更檔案關聯、簽入或發布。
+
+### 2026-12-16 DGN V8 實體與 DWG／DGN 本機 3D Tiles
+
+- 延伸 cad-preview，處理 V8 複合圖元範圍、三次 B-spline、封閉圓柱和矩形擠出、Smart Solid 的 ACIS 與部分 Parasolid X_B、小端 12006 子集。使用 parasolid-core 0.4.2。依 type 34 建立此檔共享定義，逐一套用 type 35 的位置及方向。P120、P140 的子樹記錄數被當成直屬子數，按區間驗證後更正 540、1,102 筆父層，P110 不變。10 份 DGN 抽查有 8 份可出圖，2 份 .dgn.i.dgn 無法解壓，其他檔仍可能部分缺漏。
+- DJB-M-MB-P110-CO.dgn 的 5,288 筆記錄整合為 449 個圖元，含 14 組共享定義、370 個實例、12 個 Pt_9194 吊環。單檔 GLB 共 339,840 三角面、452 線段。與同名 DWG 逐一配對 402 個封閉且朝外網格，外框最大分量差 0.64445 mm。16 件橘色深淺不同，DGN 色號為近似值。P110 DWG 的 GLB 與上次 SHA-256 相同。P110 DGN、兩支 DWG、監測 DWG 來源雜湊吻合盤點。
+- 新增 cad-tiles 和 tools/verify_cad_tiles.py，分片保留完整圖元、局部雙精度原點、各片報表及大檔分區入口。P110 DGN 9 片、DWG 12 片，回組後與單檔外框最大差約 2.04 微米，零開口、過用邊、同向共邊、退化面及反向法線。局部浮點捨入位置不同，DGN 分片多保留 28 個極小面，DWG 多 12 個。尚未指定地理定位或驗證測量控制點，單層分磚未做 LOD，未改 IFC、邊緣線及 ODA 流程。
+- ACIS 兩個整圓的參數尾差造成取樣相差一段，校正整圈取樣並按定向截面沿環面彎管細分，監測 DWG 的 9,504 件重複彎管逐一通過。大跨度圖磚內的微小零件曾產生共線三角面，依中心距離與物件尺寸補切。監測使用 --tile-target-bytes 33554432，共 46 片、6 區、8,712,051 三角面、314,624 線段。11,133 個宣告完整的 3DSOLID 通過網格檢查，370 個部分還原中 369 個仍有缺陷，嚴格 QA 回傳 1。另有 69 筆未支援、19,664 筆隱藏。直接開啟監測 DWG 仍因單檔預算退回實體線框，請用分區看著色。
+- Rust 全套 199 項通過，含 33 項 CAD，rustfmt 通過、Clippy 原有 15 項警告，未執行 Revit。3wa_3dviewer npm test 163 項通過。release/3wa_3dviewer-preview-dgn20261216-win-x64 實測 P110 DGN、DWG、GLB、兩組 tileset、監測六區各三次載入，渲染面數、記憶體計數、旋轉和縮放通過。單檔 HTML 以 Electron 離線驗證 18 組畫面。結果、捷徑及報表位於 out/dgn-p110-20261216 與 out/cad-monitor-20261216。未覆蓋工作版、改檔案關聯、簽入或發布。

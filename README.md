@@ -258,7 +258,7 @@ out\inspect_tamkang\cad_entities\<source_id>.entities.jsonl
 out\inspect_tamkang\project_inspect.db
 ```
 
-目前 DWG 主線是 `ODA -> ACAD2000 / DXF -> OGR entity-level inspect`。DGN 暫時保留 source traceability，標記為 `needs_alternative_route`。
+Phase 1C 的 DWG 盤點沿用 `ODA -> ACAD2000 / DXF -> OGR entity-level inspect`。此流程中的 DGN 仍標記為 `needs_alternative_route`。[CAD 預覽與分磚](docs/cad-preview.md) 可直接讀取 DWG 或 V8 DGN，無需 ODA。使用 `cad-preview` 產生彩色 GLB，或用 `cad-tiles` 產生本機 3D Tiles 1.1、圖元報表與大型圖面分區入口。
 
 Phase 1D 從 SQLite + manifest 匯出 QA 報表，先回答為什麼 source 被 quarantine：
 

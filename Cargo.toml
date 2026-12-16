@@ -4,15 +4,19 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+acadrust = { version = "=0.6.9", default-features = false }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 env_logger = "0.11"
+ezdgn-core = { git = "https://github.com/monozukuri-ai/ezdgn.git", rev = "088e6449503f4be3b724b122fac4d9826bea80bf" }
 log = "0.4"
+parasolid-core = "=0.4.2"
 proj4rs = "0.1"
 regex = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+spade = "=2.15.1"
 
 [dev-dependencies]
 tempfile = "3"

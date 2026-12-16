@@ -2,6 +2,7 @@ pub mod b3dm;
 pub mod cad_conversion;
 pub mod cad_entity_inspect;
 pub mod cad_metadata;
+pub mod cad_preview;
 pub mod convert;
 pub mod crs;
 pub mod fingerprint;
